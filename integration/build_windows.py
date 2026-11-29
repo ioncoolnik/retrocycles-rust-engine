@@ -86,9 +86,9 @@ def import_library(mingw, runtime, build, library):
     # may add address/ordinal columns before the final symbol name.
     # Try multiple regex patterns to capture all export formats, in order of specificity.
 
-    # 1. Ordinal/Name Pointer Table format: [   0] SDL_AddTimer
+    # 1. Ordinal/Name Pointer Table format: [   0] +base[   1]  0000 SDL_AddTimer
     exports = re.findall(
-        r"^\s*\[\s*\d+\]\s+([A-Za-z_][A-Za-z0-9_@$?]*)\s*$",
+        r"^\s*\[\s*\d+\]\s+\+\w+\[\s*\d+\]\s+\w+\s+([A-Za-z_][A-Za-z0-9_@$?]*)\s*$",
         objdump.stdout,
         re.MULTILINE,
     )

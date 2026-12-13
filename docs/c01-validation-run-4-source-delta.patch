@@ -1,0 +1,1111 @@
+--- a/integration/bridge/src/lib.rs
++++ b/integration/bridge/src/lib.rs
+@@ -10,6 +10,7 @@
+ };
+ 
+ mod ai;
++pub mod c01_steering;
+ pub mod dataset;
+ pub mod event_identity;
+ pub mod free_space;
+--- a/integration/bridge/src/observation.cpp
++++ b/integration/bridge/src/observation.cpp
+@@ -2,6 +2,7 @@
+ #ifdef HAVE_ARENA_ENGINE_BRIDGE
+ #include "arena_abi_assertions.hpp"
+ #include "route_sampling.hpp"
++#include "c01_measurement_window.hpp"
+ #include "eAdvWall.h"
+ #include "eGrid.h"
+ #include "ePlayer.h"
+@@ -96,6 +97,41 @@
+ int shadow_mode = 0;
+ int benchmark_error = 0;
+ int current_local_marker_reason = 0;
++
++namespace {
++// C01 preflight steering. The measurement window opens on the first valid
++// observation whose preflight detail reports exactly one local marker
++// (marker_one); steering acts only after that, through the native
++// gCycle::Act path under the Policy action source (3), so the transition
++// record carries the executed turn plus the observation it was based on.
++arena_c01::SteeringMode c01_steering_mode = arena_c01::kSteeringDisabled;
++bool c01_steering_mode_read = false;
++arena_c01::MeasurementWindow c01_measurement_window;
++int c01_last_decided_turn = 0;
++double c01_last_decision_time = 0;
++uint64_t c01_window_opened_tick = 0, c01_decisions = 0, c01_turns_issued = 0;
++
++arena_c01::SteeringMode c01_mode()
++{
++    if (!c01_steering_mode_read) {
++        c01_steering_mode = arena_c01::steering_mode_from_env(
++            std::getenv("RETROCYCLES_ARENA_STEERING"));
++        c01_steering_mode_read = true;
++    }
++    return c01_steering_mode;
++}
++
++void reset_c01_session()
++{
++    c01_measurement_window = arena_c01::MeasurementWindow();
++    c01_last_decided_turn = 0;
++    c01_last_decision_time = 0;
++    c01_window_opened_tick = 0;
++}
++
++}
++
++void c01_steering_apply(const ArenaBounds &bounds, float time);
+ std::ofstream preflight_progress_stream;
+ 
+ 
+@@ -353,6 +389,7 @@
+     arena_capture_startup_trace("begin");
+     arena_capture_traced_steps = 0;
+     metrics = Metrics{};
++    reset_c01_session();
+     route_recorder = nullptr;
+     g_native_event_recorder = nullptr;
+     route_record_stats = {};
+@@ -471,6 +508,7 @@
+     arena_capture_startup_trace("round_enter");
+     ++metrics.generation;
+     metrics.last_observation_tick = 0;
++    reset_c01_session();
+     if (shadow_mode == 2) arena_shadow_round(shadow, metrics.generation);
+     metrics.round_tick = 0;
+     arena_capture_startup_trace("round_exit");
+@@ -601,8 +639,79 @@
+             if (players[i].flags & 1u)
+                 metrics.max_age = std::max(metrics.max_age, std::abs(time - sampled));
+         }
++        if (c01_mode() != arena_c01::kSteeringDisabled) {
++            ArenaRoutePreflightDetail c01_detail = {};
++            if (arena_route_preflight_detail(&obs, metrics.generation, metrics.tick, &c01_detail) == 0) {
++                if (c01_measurement_window.observe(
++                        c01_detail.local_marker_count, metrics.generation, metrics.tick))
++                    c01_window_opened_tick = metrics.tick;
++                if (arena_c01::steering_act_allowed(c01_mode(), c01_measurement_window))
++                    c01_steering_apply(obs.bounds, time);
++            }
++        }
+     }
+     if (trace_step) arena_capture_startup_trace("step_exit");
++}
++
++namespace {
++void c01_steering_apply(const ArenaBounds &bounds, float time)
++{
++    auto *local = ePlayer::PlayerConfig(0);
++    ePlayerNetID *player = local ? static_cast<ePlayerNetID *>(local->netPlayer) : nullptr;
++    gCycle *cycle = player ? dynamic_cast<gCycle *>(player->Object()) : nullptr;
++    if (!cycle || !cycle->Alive()) return;
++    const auto position = cycle->Position(), direction = cycle->Direction();
++    ArenaSteeringInput input = {};
++    input.position[0] = position.x;
++    input.position[1] = position.y;
++    input.direction[0] = direction.x;
++    input.direction[1] = direction.y;
++    input.centre[0] = (bounds.min.x + bounds.max.x) * 0.5;
++    input.centre[1] = (bounds.min.y + bounds.max.y) * 0.5;
++    input.speed = cycle->Speed();
++    input.previous_turn = static_cast<int8_t>(c01_last_decided_turn);
++    input.simulation_time = time;
++    input.last_decision_time = c01_last_decision_time;
++    ArenaSteeringDecision decision = {};
++    if (arena_c01_steering_decide(&input, &decision) != 0) return;
++    ++c01_decisions;
++    if (decision.reason == ARENA_STEERING_REASON_CADENCE) return;
++    c01_last_decision_time = time;
++    c01_last_decided_turn = decision.turn;
++    // Fresh turns act; hysteresis holds (5) keep the turn already executed, so
++    // only a new decision ever reaches gCycle::Act.
++    if (decision.reason < ARENA_STEERING_REASON_TURN_LEFT ||
++        decision.reason > ARENA_STEERING_REASON_REVERSE_RIGHT || decision.turn == 0)
++        return;
++    TransitionActionSourceGuard guard(3);  // Policy: C01 steering decision
++    cycle->Act(decision.turn < 0 ? &eGameObject::se_turnLeft : &eGameObject::se_turnRight, 1);
++    ++c01_turns_issued;
++}
++}
++
++extern "C" uint32_t arena_c01_steering_mode_value(void)
++{
++    return static_cast<uint32_t>(c01_mode());
++}
++
++extern "C" uint32_t arena_c01_measurement_window_open(void)
++{
++    return c01_measurement_window.open ? 1u : 0u;
++}
++
++extern "C" uint64_t arena_c01_measurement_window_tick(void)
++{
++    return c01_window_opened_tick;
++}
++
++extern "C" uint64_t arena_c01_decisions_taken(void)
++{
++    return c01_decisions;
++}
++
++extern "C" uint64_t arena_c01_turns_issued(void)
++{
++    return c01_turns_issued;
+ }
+ 
+ static int arena_capture_record_outcome_impl(OutcomeEvent *event, uint64_t *native_event_id)
+--- a/integration/bridge/src/route_provenance.rs
++++ b/integration/bridge/src/route_provenance.rs
+@@ -30,6 +30,8 @@
+     pub start_utc_us: Option<u64>,
+     pub executable_name: String,
+     pub executable_sha256: Option<String>,
++    /// Executable machine token read from a PE, ELF or Mach-O header. The
++    /// serialized key stays `pe_machine` so `schema=1` sidecars keep their shape.
+     pub pe_machine: String,
+     pub rust_target_arch: String,
+     pub build_id: String,
+@@ -74,7 +76,7 @@
+             .map(|path| {
+                 (
+                     hash_file(path).ok(),
+-                    pe_machine(path).unwrap_or("unknown".into()),
++                    executable_machine(path).unwrap_or("unknown".into()),
+                 )
+             })
+             .unwrap_or((None, "unknown".into()));
+@@ -174,39 +176,80 @@
+     Ok(hex(&hasher.finalize()))
+ }
+ 
+-fn pe_machine(path: &Path) -> io::Result<String> {
++/// Machine token from the executable's own object header. Windows recorders
++/// carry a PE image, Linux builds ELF, macOS builds Mach-O; each container is
++/// decoded into the PE-style token vocabulary (`i386`, `amd64`, `arm`, `arm64`)
++/// or `unknown`. The token is not spelled like `rust_target_arch` on Linux or
++/// macOS, so the two are only ever compared through
++/// [`architecture_pair_matches`].
++fn executable_machine(path: &Path) -> io::Result<String> {
+     use std::io::{Seek, SeekFrom};
+     let mut file = File::open(path)?;
+     let mut header = [0_u8; 64];
+     file.read_exact(&mut header)?;
+-    if &header[..2] != b"MZ" {
+-        return Err(io::Error::new(
+-            io::ErrorKind::InvalidData,
+-            "missing DOS header",
+-        ));
+-    }
+-    let pe_offset =
+-        u32::from_le_bytes(header[60..64].try_into().expect("fixed header slice")) as u64;
+-    if pe_offset > 1024 * 1024 {
+-        return Err(io::Error::new(
+-            io::ErrorKind::InvalidData,
+-            "PE header offset exceeds limit",
+-        ));
+-    }
+-    file.seek(SeekFrom::Start(pe_offset))?;
+-    let mut pe = [0_u8; 6];
+-    file.read_exact(&mut pe)?;
+-    if &pe[..4] != b"PE\0\0" {
+-        return Err(io::Error::new(
+-            io::ErrorKind::InvalidData,
+-            "missing PE signature",
+-        ));
+-    }
+-    Ok(match u16::from_le_bytes([pe[4], pe[5]]) {
+-        0x014c => "i386",
+-        0x8664 => "amd64",
+-        0xaa64 => "arm64",
+-        0x01c0 | 0x01c4 => "arm",
++    if &header[..2] == b"MZ" {
++        let pe_offset =
++            u32::from_le_bytes(header[60..64].try_into().expect("fixed header slice")) as u64;
++        if pe_offset > 1024 * 1024 {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "PE header offset exceeds limit",
++            ));
++        }
++        file.seek(SeekFrom::Start(pe_offset))?;
++        let mut pe = [0_u8; 6];
++        file.read_exact(&mut pe)?;
++        if &pe[..4] != b"PE\0\0" {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "missing PE signature",
++            ));
++        }
++        return Ok(match u16::from_le_bytes([pe[4], pe[5]]) {
++            0x014c => "i386",
++            0x8664 => "amd64",
++            0xaa64 => "arm64",
++            0x01c0 | 0x01c4 => "arm",
++            _ => "unknown",
++        }
++        .into());
++    }
++    if &header[..4] == b"\x7fELF" {
++        let machine = header[18..20].try_into().expect("fixed header slice");
++        let machine = match header[5] {
++            1 => u16::from_le_bytes(machine),
++            2 => u16::from_be_bytes(machine),
++            _ => 0,
++        };
++        return Ok(match machine {
++            3 => "i386",
++            40 => "arm",
++            62 => "amd64",
++            183 => "arm64",
++            _ => "unknown",
++        }
++        .into());
++    }
++    let magic = u32::from_be_bytes(header[..4].try_into().expect("fixed header slice"));
++    let cputype = match magic {
++        0xfeed_face | 0xfeed_facf => {
++            u32::from_be_bytes(header[4..8].try_into().expect("fixed header slice"))
++        }
++        0xcefa_edfe | 0xcffa_edfe => {
++            u32::from_le_bytes(header[4..8].try_into().expect("fixed header slice"))
++        }
++        _ => {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "unrecognized executable format",
++            ));
++        }
++    };
++    Ok(match cputype {
++        7 => "i386",
++        12 => "arm",
++        0x0100_0007 => "amd64",
++        0x0100_000c => "arm64",
+         _ => "unknown",
+     }
+     .into())
+@@ -990,4 +1033,269 @@
+         assert_rejected(&dir, &binding, "changed during capture");
+         fs::remove_dir_all(dir).unwrap();
+     }
+-}
++
++    fn synthetic_executable(bytes: &[u8]) -> (std::path::PathBuf, std::path::PathBuf) {
++        let directory = temp_dir();
++        let path = directory.join("synthetic-recorder");
++        fs::write(&path, bytes).unwrap();
++        (directory, path)
++    }
++
++    fn machine_of(bytes: &[u8]) -> io::Result<String> {
++        let (directory, path) = synthetic_executable(bytes);
++        let machine = executable_machine(&path);
++        fs::remove_dir_all(directory).unwrap();
++        machine
++    }
++
++    fn pe_image(machine: u16) -> Vec<u8> {
++        let mut image = vec![0_u8; 0x200];
++        image[..2].copy_from_slice(b"MZ");
++        image[60..64].copy_from_slice(&0x80_u32.to_le_bytes());
++        image[0x80..0x84].copy_from_slice(b"PE\0\0");
++        image[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
++        image
++    }
++
++    fn elf_image(byte_order: u8, machine: u16) -> Vec<u8> {
++        let mut image = vec![0_u8; 64];
++        image[..4].copy_from_slice(b"\x7fELF");
++        image[4] = 2;
++        image[5] = byte_order;
++        image[6] = 1;
++        let encoded = if byte_order == 2 {
++            machine.to_be_bytes()
++        } else {
++            machine.to_le_bytes()
++        };
++        image[18..20].copy_from_slice(&encoded);
++        image
++    }
++
++    fn macho_image(magic: u32, cpu_type: u32) -> Vec<u8> {
++        let mut image = vec![0_u8; 64];
++        image[..4].copy_from_slice(&magic.to_be_bytes());
++        let encoded = if magic == 0xfeed_face || magic == 0xfeed_facf {
++            cpu_type.to_be_bytes()
++        } else {
++            cpu_type.to_le_bytes()
++        };
++        image[4..8].copy_from_slice(&encoded);
++        image
++    }
++
++    #[test]
++    fn container_machine_tokens_pair_with_rust_target_arch() {
++        // (rust_target_arch, PE-style token, PE machine, ELF machine, Mach-O magic, Mach-O cputype)
++        let cases = [
++            ("x86", "i386", 0x014c_u16, 3_u16, 0xfeed_face_u32, 7_u32),
++            ("x86_64", "amd64", 0x8664, 62, 0xfeed_facf, 0x0100_0007),
++            ("arm", "arm", 0x01c0, 40, 0xcefa_edfe, 12),
++            ("aarch64", "arm64", 0xaa64, 183, 0xcffa_edfe, 0x0100_000c),
++        ];
++        for (rust_arch, token, pe, elf, magic, cpu_type) in cases {
++            assert_eq!(
++                machine_of(&pe_image(pe)).unwrap(),
++                token,
++                "PE image for {rust_arch}"
++            );
++            assert_eq!(
++                machine_of(&elf_image(1, elf)).unwrap(),
++                token,
++                "ELF image for {rust_arch}"
++            );
++            assert_eq!(
++                machine_of(&macho_image(magic, cpu_type)).unwrap(),
++                token,
++                "Mach-O image for {rust_arch}"
++            );
++            assert!(
++                architecture_pair_matches(rust_arch, token),
++                "{rust_arch} must pair with {token}"
++            );
++        }
++        assert!(!architecture_pair_matches("x86_64", "i386"));
++        assert!(!architecture_pair_matches("x86", "amd64"));
++        assert!(!architecture_pair_matches("aarch64", "arm"));
++        assert!(!architecture_pair_matches("arm", "arm64"));
++        assert!(!architecture_pair_matches("x86_64", "unknown"));
++    }
++
++    #[test]
++    fn live_container_pairs_with_the_rust_target_arch() {
++        let machine = executable_machine(&std::env::current_exe().unwrap()).unwrap();
++        assert_ne!(
++            machine, "unknown",
++            "the test binary must expose a recognised object header"
++        );
++        assert!(
++            architecture_pair_matches(std::env::consts::ARCH, &machine),
++            "{} must pair with {machine}",
++            std::env::consts::ARCH
++        );
++
++        let dir = temp_dir();
++        let binding = fixture(&dir);
++        assert_eq!(validate_file(&dir, &binding), Validation::Valid);
++        fs::remove_dir_all(dir).unwrap();
++    }
++
++    #[test]
++    fn elf_byte_order_decides_the_machine_field_order() {
++        assert_eq!(machine_of(&elf_image(1, 62)).unwrap(), "amd64");
++        assert_eq!(machine_of(&elf_image(2, 62)).unwrap(), "amd64");
++        assert_eq!(machine_of(&elf_image(2, 40)).unwrap(), "arm");
++        assert_eq!(machine_of(&elf_image(1, 183)).unwrap(), "arm64");
++        // The same bytes must not read as an architecture in the wrong order.
++        assert_eq!(machine_of(&elf_image(2, 0x3e00)).unwrap(), "unknown");
++        assert_eq!(machine_of(&elf_image(1, 0x002a)).unwrap(), "unknown");
++    }
++
++    #[test]
++    fn elf_without_a_known_byte_order_is_unknown() {
++        for byte_order in [0_u8, 3] {
++            assert_eq!(machine_of(&elf_image(byte_order, 62)).unwrap(), "unknown");
++        }
++    }
++
++    #[test]
++    fn macho_byte_order_decides_the_cpu_type_field_order() {
++        assert_eq!(machine_of(&macho_image(0xfeed_face, 7)).unwrap(), "i386");
++        assert_eq!(machine_of(&macho_image(0xcefa_edfe, 7)).unwrap(), "i386");
++        assert_eq!(
++            machine_of(&macho_image(0xfeed_facf, 0x0100_0007)).unwrap(),
++            "amd64"
++        );
++        assert_eq!(
++            machine_of(&macho_image(0xcffa_edfe, 0x0100_0007)).unwrap(),
++            "amd64"
++        );
++        assert_eq!(machine_of(&macho_image(0xcefa_edfe, 12)).unwrap(), "arm");
++        assert_eq!(
++            machine_of(&macho_image(0xcffa_edfe, 0x0100_000c)).unwrap(),
++            "arm64"
++        );
++        // A byte-order mix-up must not alias a different architecture.
++        let mut half_swapped = macho_image(0xcffa_edfe, 0x0100_000c);
++        half_swapped[4..8].copy_from_slice(&0x0100_000c_u32.to_be_bytes());
++        assert_eq!(machine_of(&half_swapped).unwrap(), "unknown");
++    }
++
++    #[test]
++    fn truncated_headers_are_rejected_without_guessing() {
++        for bytes in [
++            Vec::new(),
++            b"MZ".to_vec(),
++            vec![0_u8; 63],
++            b"\x7fELF\x02\x01\x01".to_vec(),
++            b"\xcf\xfa\xed\xfe\x00\x00\x00\x00".to_vec(),
++        ] {
++            let error = machine_of(&bytes).unwrap_err();
++            assert_eq!(
++                error.kind(),
++                io::ErrorKind::UnexpectedEof,
++                "{} header bytes",
++                bytes.len()
++            );
++        }
++    }
++
++    #[test]
++    fn invalid_and_foreign_signatures_are_rejected() {
++        let error = machine_of(&[0x5a_u8; 64]).unwrap_err();
++        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
++        assert!(
++            error.to_string().contains("unrecognized executable format"),
++            "{error}"
++        );
++
++        let mut image = pe_image(0x8664);
++        image[0x80..0x84].copy_from_slice(b"PX\0\0");
++        let error = machine_of(&image).unwrap_err();
++        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
++        assert!(
++            error.to_string().contains("missing PE signature"),
++            "{error}"
++        );
++    }
++
++    #[test]
++    fn pe_offset_limits_are_enforced() {
++        let mut beyond_limit = pe_image(0x8664);
++        beyond_limit[60..64].copy_from_slice(&(1024_u32 * 1024 + 1).to_le_bytes());
++        let error = machine_of(&beyond_limit).unwrap_err();
++        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
++        assert!(
++            error.to_string().contains("PE header offset exceeds limit"),
++            "{error}"
++        );
++
++        let mut past_end = pe_image(0x8664);
++        past_end[60..64].copy_from_slice(&0x400_u32.to_le_bytes());
++        assert_eq!(
++            machine_of(&past_end).unwrap_err().kind(),
++            io::ErrorKind::UnexpectedEof
++        );
++    }
++
++    #[test]
++    fn unknown_machine_types_stay_fail_closed() {
++        assert_eq!(machine_of(&pe_image(0x01c0)).unwrap(), "arm");
++        assert_eq!(machine_of(&pe_image(0x01c4)).unwrap(), "arm");
++        for bytes in [
++            pe_image(0x0000),
++            pe_image(0xa641),
++            elf_image(1, 0xffff),
++            macho_image(0xfeed_face, 99),
++        ] {
++            assert_eq!(machine_of(&bytes).unwrap(), "unknown");
++        }
++        assert!(!architecture_pair_matches(
++            std::env::consts::ARCH,
++            "unknown"
++        ));
++    }
++
++    #[test]
++    fn fat_macho_binaries_are_rejected_as_unsupported() {
++        for magic in [0xcafe_babe_u32, 0xbeba_feca, 0xcafe_babf] {
++            let mut image = vec![0_u8; 64];
++            image[..4].copy_from_slice(&magic.to_be_bytes());
++            let error = machine_of(&image).unwrap_err();
++            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
++            assert!(
++                error.to_string().contains("unrecognized executable format"),
++                "{error}"
++            );
++            assert_eq!(
++                machine_of(&image).unwrap_or("unknown".into()),
++                "unknown",
++                "a fat Mach-O must never yield a guessed architecture"
++            );
++        }
++    }
++
++    #[test]
++    fn schema_one_sidecars_keep_pe_machine_and_pair_with_rust_names() {
++        let dir = temp_dir();
++        let binding = fixture(&dir);
++        let binding = rewrite(&dir, &binding, |text| {
++            set_field(text, "pe_machine", "i386");
++            set_field(text, "rust_target_arch", "x86");
++        });
++        assert_eq!(validate_file(&dir, &binding), Validation::Valid);
++        fs::remove_dir_all(dir).unwrap();
++
++        let dir = temp_dir();
++        let binding = fixture(&dir);
++        let binding = rewrite(&dir, &binding, |text| {
++            set_field(text, "pe_machine", "arm64");
++            set_field(text, "rust_target_arch", "x86");
++        });
++        assert_eq!(
++            validate_file(&dir, &binding),
++            Validation::Invalid("executable architecture mismatch".into())
++        );
++        fs::remove_dir_all(dir).unwrap();
++    }
++}
+--- a/integration/include/arena_abi_assertions.hpp
++++ b/integration/include/arena_abi_assertions.hpp
+@@ -231,10 +231,13 @@
+ ARENA_ABI_FN(arena_route_record_finish, void (*)(ArenaRouteRecorder *, ArenaRouteRecordStats *));
+ ARENA_ABI_FN(arena_capture_bind_recorders, uint32_t (*)(ArenaRouteRecorder *, TransitionRecorder *, OutcomeRecorder *, TransitionLinkRecorder *));
+ ARENA_ABI_FN(arena_capture_outcome_push, int (*)(OutcomeRecorder *, TransitionLinkRecorder *, const OutcomeEvent *));
++ARENA_ABI_FN(arena_c01_steering_decide, uint32_t (*)(const ArenaSteeringInput *, ArenaSteeringDecision *));
+ #undef ARENA_ABI_FN
+ 
+ #undef ARENA_ABI_FIELD
+ #undef ARENA_ABI_WIDTH
+ #undef ARENA_U64_WIDTH
++ARENA_ABI_SIZE(ArenaSteeringInput, 80);
++ARENA_ABI_SIZE(ArenaSteeringDecision, 16);
+ #undef ARENA_ABI_SIZE
+ #endif
+--- a/integration/include/arena_engine_bridge.h
++++ b/integration/include/arena_engine_bridge.h
+@@ -304,6 +304,49 @@
+     const OutcomeEvent *outcome_events,
+     uint32_t count);
+ 
++/* C01 preflight steering: pure decision toward the arena centre at the 10 Hz
++ * cadence. The native call site applies the returned turn through
++ * gCycleMovement::Turn; this call keeps no state and never blocks gameplay.
++ * Layout: 80 bytes, natural alignment 8, matching Rust's repr(C)
++ * ArenaSteeringInput. */
++typedef struct ArenaSteeringInput {
++    double position[2];
++    double direction[2];
++    double centre[2];
++    double speed;
++    int8_t previous_turn;
++    double simulation_time;
++    double last_decision_time;
++} ArenaSteeringInput;
++
++/* Steering decision reason codes (Rust `Reason::code`):
++ * 1 unavailable, 2 cadence, 3 centred, 4 deadband, 5 hysteresis hold,
++ * 6 turn left, 7 turn right, 8 reverse left, 9 reverse right. */
++#define ARENA_STEERING_REASON_UNAVAILABLE 1
++#define ARENA_STEERING_REASON_CADENCE 2
++#define ARENA_STEERING_REASON_CENTRED 3
++#define ARENA_STEERING_REASON_DEADBAND 4
++#define ARENA_STEERING_REASON_HYSTERESIS_HOLD 5
++#define ARENA_STEERING_REASON_TURN_LEFT 6
++#define ARENA_STEERING_REASON_TURN_RIGHT 7
++#define ARENA_STEERING_REASON_REVERSE_LEFT 8
++#define ARENA_STEERING_REASON_REVERSE_RIGHT 9
++
++/* Layout: 16 bytes, natural alignment 8, matching Rust's repr(C)
++ * ArenaSteeringDecision. */
++typedef struct ArenaSteeringDecision {
++    int8_t turn;
++    uint32_t reason;
++    double next_decision_time;
++} ArenaSteeringDecision;
++
++/* Decides the next turn toward input->centre. Returns 0 and writes *decision
++ * on success; returns nonzero and writes nothing when either pointer is null
++ * or misaligned. */
++uint32_t arena_c01_steering_decide(
++    const ArenaSteeringInput *input,
++    ArenaSteeringDecision *decision);
++
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/integration/include/arena_observation.h
++++ b/integration/include/arena_observation.h
+@@ -197,6 +197,18 @@
+ void arena_preflight_set_map_identity(
+     const char* requested_map, const char* effective_map, uint32_t used_fallback
+ );
++
++/* C01 steering status for diagnostics and evidence. The measurement window
++ * opens on the first valid observation with exactly one local marker
++ * (marker_one) of the current round; arena_c01_measurement_window_tick is that
++ * observation's tick. Steering issues native turns only while the window is
++ * open and RETROCYCLES_ARENA_STEERING enables it. arena_c01_steering_mode_value
++ * returns 0 disabled, 1 enabled, 2 negative-control. */
++uint32_t arena_c01_steering_mode_value(void);
++uint32_t arena_c01_measurement_window_open(void);
++uint64_t arena_c01_measurement_window_tick(void);
++uint64_t arena_c01_decisions_taken(void);
++uint64_t arena_c01_turns_issued(void);
+ 
+ #ifdef __cplusplus
+ }
+--- a/integration/kaggle/README.md
++++ b/integration/kaggle/README.md
+@@ -1,45 +1,130 @@
+-# Kaggle preflight (no training)
++# Kaggle execution package
+ 
+-This directory contains an uploadable environment preflight, not an RL runner.
+-It deliberately fails closed when a genuine accepted DATASET or a native,
+-parity-validated Retrocycles simulator is absent. It does not use the Rust
+-`examples/headless.rs` toy world as a substitute for native Retrocycles rules.
++Status: **prepared, partially verified.** The ML stack and the environment
++contract are verified on Linux (see `integration/ml/metrics/`), and the three
++notebooks are executed locally with auditable evidence in
++`integration/kaggle/evidence/` (summary JSON plus an executed copy of each
++notebook). Kaggle-side execution itself is **not verified**: no authenticated
++kernel, no runtime smoke, no dataset mount. The native
++simulator cannot yet be packaged for Kaggle because the deterministic step API
++does not exist; nothing here fabricates training data, and the training notebook
++is disabled by construction.
+ 
+-## Local inputs
++Every input must be uploaded or attached explicitly. Nothing may rely on the
++author's Windows machine.
+ 
+-In Kaggle, add the repository as a notebook input or clone it into
+-`/kaggle/working/retrocycles-rust-engine`. Mount an accepted dataset as a Kaggle
+-input and set `RETROCYCLES_DATASET_DIR` to its directory. A future native
+-simulation runner may be supplied with `RETROCYCLES_NATIVE_SIMULATOR`; the
+-preflight only reports that binary's presence because no stable simulator CLI
+-or output contract exists yet.
++## 1. Dataset ingestion
+ 
+-Run the notebook `phase7_readiness_preflight.ipynb` or:
++1. Upload the accepted recording bundle as a private Kaggle Dataset, one
++   directory per capture, each with its `manifest.json`, chunk files and sidecar.
++2. Attach it to the notebook with *Add Data â†’ Your Datasets*.
++3. In the notebook, resolve the path from `/kaggle/input/<dataset-slug>/`.
++
++No dataset is currently accepted (see `docs/phase7-rl-readiness-execution-checklist.md`,
++gate E), so evaluation refuses to run rather than compute numbers from
++unaccepted data.
++
++## 2. Dataset verification
++
++`integration/kaggle/preflight.py` is the gate that runs before any use, and it
++fails closed:
+ 
+ ```bash
+-python integration/kaggle/preflight.py --repo-root . --json
+-python integration/kaggle/preflight.py --repo-root . --dataset-dir /kaggle/input/<dataset> --json
++python integration/kaggle/preflight.py \
++  --repo-root <source tree> \
++  --dataset-dir /kaggle/input/<slug> \
++  --json
+ ```
+ 
+-If Cargo is available, the script uses the existing `dataset validate <dir>
+---json` command. It never builds or rewrites datasets. The notebook installs a
+-minimal stable Rust toolchain using the official rustup installer if Cargo is
+-missing, then builds only the dataset CLI with `--locked`. This follows the
+-[official Rust install guide](https://rust-lang.org/install) and Cargo's
+-[documented lockfile behavior](https://doc.rust-lang.org/cargo/commands/cargo-build.html).
+-Build the CLI separately with:
++- `--dataset-dir` defaults to `$RETROCYCLES_DATASET_DIR`; `--simulator` defaults
++  to `$RETROCYCLES_NATIVE_SIMULATOR`.
++- **Hash checking is not done in Python.** Preflight runs the Rust dataset CLI
++  (`target/{release,debug}/dataset validate <dir> --json`) and reports
++  `status: valid` only when that binary exits 0, embedding its JSON report.
++  If the CLI is not built, the status is `not_run` and the bundle is **not**
++  accepted; a missing directory is `missing`, a non-zero exit is `invalid`, and
++  an unparseable report is kept as raw `stdout` for review.
++- `readiness` is `blocked` while any blocker is reported, and
++  `pending_parity_and_runtime_gates` otherwise. The process exits non-zero
++  unless `readiness == "ready"`.
++- `ready` is currently unreachable by construction: `simulator.parity` is
++  hard-coded `not_established` because no parity fixture suite exists yet. Treat
++  that as the honest state, not as a bug to paper over â€” it opens when gate F
++  (deterministic step API) and the parity fixtures land.
++
++A bundle that fails any check is rejected; it is never silently downgraded to
++"warning".
++
++## 3. Environment setup
+ 
+ ```bash
+-cargo build --manifest-path integration/bridge/Cargo.toml --release --bin dataset --locked
++python -m venv /kaggle/working/venv
++. /kaggle/working/venv/bin/activate
++pip install -r integration/ml/requirements.txt
+ ```
+ 
+-The notebook checks CPU, RAM, optional GPU/PyTorch availability, dataset status,
+-Rust replay/build capability, simulator availability and checkpoint file I/O.
+-The checkpoint test writes only a small test object under `/kaggle/working`; it
+-is not a model checkpoint and performs no optimizer steps. The final report remains
+-`BLOCKED` until all project gates are backed by genuine evidence.
++Kaggle images preinstall torch and gymnasium. Installing the requirements file
++reproduces the verified set exactly (numpy 1.26.4 is required because
++stable-baselines3 2.4.0 declares `numpy<2`).
+ 
+-No Kaggle credential, token, private dataset or external artifact is uploaded
+-by these scripts. Kaggle API authentication and remote artifact retrieval are
+-not assumed. A user must attach authorized datasets as notebook inputs.
++## 4. Dependency installation (Rust bridge, optional on Kaggle)
+ 
++`integration/kaggle/bootstrap_rust.sh` installs a pinned Rust toolchain and
++builds the bridge crates for dataset validation in a Kaggle session. It is not
++needed for the notebook smoke test.
++
++## 5. Simulator build or package
++
++The authoritative native core builds headless on Linux without autotools:
++
++```bash
++cd integration/headless && ./build_headless.sh
++```
++
++This produces `build/headless/bin/armagetronad-dedicated`. It starts, idles and
++records, and is **not** a step-level simulator: no deterministic step API exists
++yet (`integration/headless/README.md` documents the exact missing seam). Do not
++present it as one, and do not record training data with it.
++
++## 6. Notebooks
++
++- `smoke_notebook.ipynb` â€” environment contract, encoder invariants, untrained
++  policy forward pass. No training.
++- `evaluation.ipynb` â€” fail-closed evaluation over an accepted bundle.
++- `training_NOT_TO_RUN.ipynb` â€” future training notebook; every training cell is
++  disabled and the notebook raises on execution.
++
++## 7. Checkpoint and artifact export
++
++When training is eventually authorised, write checkpoints to
++`/kaggle/working/checkpoints/` (survives the session), never to
++`/kaggle/temp/` (discarded), and export:
++
++- `model.zip` (SB3) plus `config.json`, `metrics.json`, `requirements.txt`;
++- `policy.onnx` from the same weights, verified for parity with
++  `integration/ml/export_onnx.py` before it is treated as deployable.
++
++Kaggle ends a session after 9 h of interactive use or 12 h of a batch run;
++commit and save versions often, because `/kaggle/working` is the only persistent
++path.
++
++## 8. Resource and session limits
++
++- CPU-only sessions are sufficient for the interface checks.
++- A single GPU session (16 GB) is the assumed target for future training; memory
++  estimate and run command live in `docs/phase7-rl-experiment-spec.md`.
++- Long jobs must checkpoint every N updates and resume from the latest
++  checkpoint instead of restarting.
++
++## 9. Reproducibility metadata
++
++`smoke_test.py` and `export_onnx.py` write JSON next to their metrics with:
++generated_at, versions, source hashes, git commit, seeds, and explicit
++`training_performed: false`. Attach that JSON to any Kaggle run so a reviewer can
++tell which code produced which numbers.
++
++## 10. What is still missing before this package can produce a policy
++
++1. Deterministic native step API (time-source seam) â€” `integration/headless/README.md`.
++2. Accepted dataset (gate E) for evaluation and for imitation baselines.
++3. Authorisation to train, which the authoritative prompt forbids.
+--- a/docs/phase7-rl-readiness-execution-checklist.md
++++ b/docs/phase7-rl-readiness-execution-checklist.md
+@@ -1,6 +1,6 @@
+-ï»¿# Phase 7 Ã¢â‚¬â€� RL/Kaggle readiness checklist
+-
+-Updated: 2026-12-12. This checklist reflects direct repository, test, build, and capture evidence. It is not an independent acceptance audit. No RL training or model update has been run.
++# Phase 7 â€” RL/Kaggle readiness checklist
++
++Updated: 2026-12-13. This checklist reflects direct repository, test, build, and capture evidence. It is not an independent acceptance audit. No RL training or model update has been run.
+ 
+ | Gate | Status | Evidence and remaining work |
+ |---|---|---|
+@@ -9,11 +9,11 @@
+ | C. Fresh trustworthy complete captures | **INCOMPLETE** | The preserved run records session and process-measured executable hash, zero drops/write errors, 219 persisted route observations, and a clean recorder receipt. Independent route reconciliation returns incomplete geometric evidence for all 219 records; metadata has unknown build/toolchain/process-start facts and shadow flags unset. Process-reported provenance is not attestation. |
+ | D. Observation completeness | **INCOMPLETE** | Native bot/planner decision paths read information not represented in the current observation contract. No evidence establishes decision-complete observations. |
+ | E. Dataset validation and acceptance | **BLOCKED** | No genuine `.ds4v` / `dataset-manifest-v2.json` dataset is present. Production generation rejects transitions without causal references; synthetic format fixtures are test-only and not accepted evidence. No verified training samples exist. |
+-| F. Faithful headless simulator | **BLOCKED** | A native `Dedicated.cbp` target and `DEDICATED` code path exist, but `gGame.cpp` advances via network `Select`, real-time `se_GameTime()`, and `eGameObject::s_Timestep`; no deterministic per-step action/result harness or native-parity fixture suite has been established. `examples/headless.rs` is not the authoritative simulation core. |
++| F. Faithful headless simulator | **BLOCKED** | A native `Dedicated.cbp` target and `DEDICATED` code path exist. Added 2026-12-13: the authoritative core now builds and links **headless on Linux without autotools** (`integration/headless/build_headless.sh`, reproduced from an empty build directory: `compile_failures=0`, `link_exit=0`, binary 2,328,952 bytes, SHA-256 `609e0d32cbd9b56e124d6b690df9b8f311f711d304663c7878943e41de067014`) and runs with no display, writing a valid `.aarec`. That binary is **not** a step simulator: `tron/gGame.cpp:3325` calls `s_Timestep(grid, se_GameTime(), false)` and `:4288`/`:4652` also read `se_GameTime()`, so the simulation stays bound to the wall clock. No deterministic per-step action/result harness or native-parity fixture suite exists. `examples/headless.rs` is not the authoritative simulation core. |
+ | G. Deterministic replay and parallel simulation | **PARTIAL** | Canonical planner replay passes for 229 records at checksum `fa1cec27bebf19f5`; route, opponent and recorder isolation regressions pass. Parallel headless match simulation is not implemented or verified. |
+-| H. Actual simulation throughput | **BLOCKED** | No accepted headless simulator exists to benchmark. No matches/sec, simulation ticks/sec, worker scaling, or match-complexity distribution is reported. |
+-| I. Kaggle notebook and scripts | **PARTIAL** | Local preflight tests pass (4 tests), notebook parses/compiles, and preflight intentionally exits blocked without dataset/simulator. No authenticated Kaggle kernel, Kaggle runtime smoke, dataset mount, or simulator smoke has been demonstrated. |
+-| J. RL configuration and evaluation pipeline | **INCOMPLETE** | Planning documentation exists, but data, simulator, episode/action contract, and evaluation prerequisites are not satisfied. No PPO, imitation, self-play training, optimizer step, or model-weight update has run. |
++| H. Actual simulation throughput | **BLOCKED** | No accepted headless simulator exists to benchmark. No matches/sec, simulation ticks/sec, worker scaling, or match-complexity distribution is reported. The Linux headless binary idles and records but exposes no tick control, so it cannot be benchmarked as a simulator. |
++| I. Kaggle notebook and scripts | **PARTIAL** | Local preflight tests pass (4 tests) and preflight intentionally exits blocked without dataset/simulator. Notebook execution â€” **VERIFIED** 2026-12-13 15:24 UTC in a controlled Linux run (Python 3.11, `nbclient` 0.11.0, CPU only), recorded with executed copies in `integration/kaggle/evidence/` (`notebook-execution-20261213T1524Z.json`): `smoke_notebook.ipynb` 3/3 code cells executed, 0 errors (`checks_passed: 3`, `training_performed: false`, JSON also at `integration/ml/metrics/notebook-smoke.json`); `evaluation.ipynb` 3/3 cells executed, its gate cell raises `RuntimeError: evaluation blocked; no numbers produced: ...` naming each blocker; `training_NOT_TO_RUN.ipynb` 5/5 cells executed and every one raises `REFUSED: ...`. Those refusals are the designed fail-closed behaviour. Notebook execution â€” **NOT VERIFIED** on Kaggle: no authenticated Kaggle kernel, no Kaggle runtime smoke, no dataset mount, no GPU run, and no simulator smoke. |
++| J. RL configuration and evaluation pipeline | **INCOMPLETE** | Planning documentation exists, plus `docs/phase7-rl-experiment-spec.md` (Stage 9 design) and `docs/phase7-rl-training-procedure.md` (exact procedure, not executed). Added 2026-12-13: the environment interface is verified against the labelled fixture (`integration/ml/`: 6 pytest tests, smoke 3/3, ONNX parity max_abs_diff 3.7e-08 with untrained weights). Data, simulator, accepted episode/action contract and evaluation prerequisites are still not satisfied. No PPO, imitation or self-play training, optimizer step, or model-weight update has run. |
+ 
+ ## Current validation snapshot
+ 
+@@ -26,6 +26,178 @@
+ - Strict bridge Clippy: exit 101; 139 current diagnostics. Compared with the saved 159-diagnostic baseline by code/file/message/source text, no new identities were found; baseline toolchain identity is unrecorded. Clippy remains failing.
+ - Canonical 229-record route/opponent replay and recorder isolation tests pass; route and opponent checksums remain `fa1cec27bebf19f5`.
+ 
++### 2026-12-13 Linux-side re-measurement (C01 steering + measurement window)
++
++Host Linux; none of these lines is native Windows evidence.
++
++- Bridge library: `cargo test -p retrocycles-arena-bridge --lib` 514 passed, 0 failed, 27 ignored, exit 0 (final code, after the measurement-window change).
++- Workspace: `cargo test --workspace` 581 passed, 0 failed, 27 ignored across 15 result blocks, exit 0.
++- Test collection (so a runner cannot misread the suite as empty): the 15 blocks are `arena-engine` lib 41, `tests/dynamic_navigation.rs` 6, `tests/edge_path.rs` 7, `tests/world_objects.rs` 6, `arena-engine` doc-test 1, `retrocycles-arena-bridge` lib 514 (27 ignored), `tests/dataset_cli.rs` 3, `tests/recorded_session_dataset.rs` 3. The `running 0 tests` blocks are the six bridge `src/bin` helper targets and the bridge doc-test target, which hold no `#[test]` and no doc examples. Equivalent invocations that each report a non-zero count: `cargo test -p arena-engine --lib --test dynamic_navigation --test edge_path --test world_objects`, `cargo test -p retrocycles-arena-bridge --lib`, `cargo test -p retrocycles-arena-bridge --test dataset_cli --test recorded_session_dataset`.
++- Formatting: `cargo fmt -p retrocycles-arena-bridge -- --check` exit 0.
++- Clippy disposition (blocker 8): `cargo clippy --workspace --all-targets` exit 0 with 111 warning messages, counted including the duplicates the lib emits once per profile (`--lib --tests` reports the same 111); **zero diagnostics point at `integration/bridge/src/c01_steering.rs`, `observation.cpp` or `route_provenance.rs`**. The strict gate that exits 101 is unchanged by this work; no warning was suppressed.
++- C++ measurement-window/gate test: compiled `-Wall -Wextra -Werror`, ran, passed.
++- Host ABI probe against the real staticlib: `ArenaSteeringInput` 80 bytes and `ArenaSteeringDecision` 16 bytes with every declared field offset; `arena_c01_steering_decide` linked and returned left/right/cadence/centred decisions as expected; null input rejected.
++- Engine contract re-checked in source: `gCycle::Act(uActionPlayer*, REAL)` (`upstream/armagetronad/src/tron/gCycle.h:308`), `eGameObject::se_turnLeft/se_turnRight` (`src/engine/eGameObject.h:106`), and only reason codes 6-9 can act.
++- Patch set and reproducibility: the seven retained patches (`provenance-executable-machine`, `provenance-header-tests`, `c01-steering-module`, `c01-steering-abi`, `c01-measurement-window`, `c01-docs`, `phase7-headless-and-ml`) apply in that order to a fresh extraction of the archive and reproduce the final tree byte-for-byte; the module patch must precede the ABI patch. Re-measured 15:05 UTC - see the dated section below.
++- Native Windows compile, i686 GNU link and live window/steering counters remain **operator-bound**: see `docs/c01-windows-validation-handoff.md`.
++
++### 2026-12-13 Linux-side re-measurement (headless build + ML stack)
++
++Host Linux. None of these lines is native Windows evidence, and none is a
++simulator-parity or dataset-acceptance claim.
++
++- Headless native build, clean room (`rm -rf build/headless` then
++  `integration/headless/build_headless.sh`): `compile_failures=0`, `link_exit=0`,
++  `build_exit=0`; binary `build/headless/bin/armagetronad-dedicated`, 2,328,952
++  bytes, SHA-256 `609e0d32cbd9b56e124d6b690df9b8f311f711d304663c7878943e41de067014`,
++  byte-identical to the earlier build **from the same build root and configuration
++  only** (default out-of-tree build directory, same compilers). The hash is not a
++  reproduction check across roots: see the 15:05 correction below.
++- Headless run, 30 s, no display: `run_exit=124` (killed by timeout while the
++  server idles), zero fatal / map-load / internal / segmentation lines, recording
++  written (53,071 bytes, header `VERSION L0.4.1-headless` / `DEDICATED 1`).
++- Recording bytes are **not** reproducible and the hash is therefore not a
++  reproduction check: two identical 8 s runs produced 51,183 and 51,184 bytes and
++  first differed at byte ~50,416 (wall-clock timestamps inside `.aarec`).
++- Correction (15:05 UTC): the binary hash is **not** stable across rebuilds either.
++  Identical sources built under two different roots give two 2,328,952-byte
++  binaries whose SHA-256 differs (`2f9d31abâ€¦` from a fresh-extraction tree vs
++  `609e0d32â€¦` from the long-lived one) because 53 embedded absolute source paths
++  differ. Compare sources plus `compile_failures`/`link_exit`, not the binary
++  hash; reproducible binary hashes need `-ffile-prefix-map` or a fixed build root.
++- ML stack (`/tmp/xfer2/mlvenv`, Python 3.11, CPU): `pytest -q test_arena_env.py`
++  6 passed; `python smoke_test.py` 3/3 checks pass with `training_performed: false`;
++  `python export_onnx.py` `parity_pass: true`, `max_abs_diff: 3.725e-08`, 4,291
++  untrained parameters, `training_performed: false`.
++- Kaggle preflight: `pytest -q integration/kaggle/test_preflight.py` 4 passed. With
++  no bundle the report is `readiness: blocked` (`dataset status: not_supplied`).
++  `readiness: ready` is unreachable in the current code because
++  `simulator.parity` is hard-coded `not_established`; that gate opens only with
++  gate F and the parity fixtures.
++- Notebook execution, **verified** (nbclient 0.11.0, local Python 3.11 kernel, CPU,
++  2026-12-13 15:24 UTC): all three notebooks were executed cell by cell and the
++  evidence is kept in `integration/kaggle/evidence/` â€”
++  `notebook-execution-20261213T1524Z.json` plus an executed copy of each notebook.
++  `smoke_notebook.ipynb` 3/3 code cells executed, 0 errors (`checks_passed: 3`);
++  `evaluation.ipynb` 3/3 cells executed, its gate cell raises
++  `RuntimeError: evaluation blocked; no numbers produced: ...`;
++  `training_NOT_TO_RUN.ipynb` 5/5 cells executed and each raises
++  `RuntimeError: REFUSED: ...`. Every refusal is the designed fail-closed
++  behaviour, not a failure. **NOT VERIFIED:** execution on a real Kaggle kernel,
++  Kaggle runtime smoke, dataset mount, GPU execution and simulator smoke.
++- Documentation corrections made this pass: `integration/kaggle/README.md` Â§2
++  documented a `--bundle` flag that does not exist and claimed Python-side
++  manifest/chunk hashing that is in fact delegated to the Rust dataset CLI - both
++  corrected. `integration/headless/README.md` quoted a recording SHA-256 as a
++  reproduction check - corrected to a per-run value with the reason.
++
++### 2026-12-13 15:05 UTC â€” handoff correction, reproducibility, native-episode blocker
++
++Linux only; nothing here is Windows, simulator-parity or dataset-acceptance evidence.
++
++- Handoff corrected. `docs/c01-windows-validation-handoff.md` listed four patches and omitted
++  `c01-steering-module`, without which `lib.rs` has no `mod c01_steering` and
++  `arena_c01_steering_decide` is never exported. It now lists all seven, pins rows 1-5 by hash,
++  marks rows 1-5 as build-required, states module-before-ABI ordering, and gates on nine file
++  hashes. Rows 6-7 carry no digest by design: each patch contains a document that would have to
++  state that same digest, so it cannot be true once written; they are verified by the nine file
++  hashes that result from applying them.
++- Reproduced from a fresh extraction of the archive (`a0d6b369â€¦54db4`) with all seven patches via
++  `patch -p1` and, separately, via `git apply`: both `rc=0` for every patch, and `diff -rq` against
++  the validated tree reports only `build/headless`, `integration/ml/artifacts` and the two
++  audit-host shims (`.cargo/config.toml` â†’ `scripts/rustdoc-exec-tmp.sh`). Extraction on Linux
++  needs separators normalised (the ZIP stores `\` and no directory modes; `unzip` drops the
++  directory execute bit).
++- Final-tree checks re-run: workspace 581 passed / 0 failed / 27 ignored (exit 0, 15 blocks),
++  bridge lib 514/0/27, `cargo fmt --all -- --check` exit 0, clippy exit 0 (111 diagnostics, none in
++  the C01 or provenance files), C++ window test passes under `-Wall -Wextra -Werror`.
++- Native multi-episode run: **blocked, zero episodes.** The headless build from the reproduced
++  tree is clean (`compile_failures=0`, `link_exit=0`), and three sequential 12 s runs wrote
++  recordings of 51,521 / 51,519 / 51,524 bytes with header `VERSION L0.4.1-headless` containing
++  only the settings/random preamble. `PLAYERS` reports `Listed 0 players` before and after
++  `START_NEW_MATCH`, with `NUM_AIS 2`, `SP_NUM_AIS 2`, `AI_IQ 60` accepted and `aiplayers.cfg`
++  installed. The dedicated server has no player source without a connecting client, and the
++  deterministic per-step API of blocker 4 does not exist yet, so no cycle, round or transition can
++  occur. `--playback rec1.aarec` re-enters server mode and idles.
++- Linkage contracts re-run on the final code (all exit 0): `transition_link` 46, `event_identity` 7,
++  `native_event_stream` 8, `dataset::` 142 (2 ignored synthetic benchmarks), `observation` 22.
++  Contract-level only: no dataset exists that came from a native session, so blockers 1 and 6 stay
++  open and `capture_status=complete` still does not mean dataset acceptance.
++
++### 2026-12-13 15:30 UTC â€” audit corrections F1â€“F3 and the E402 cleanup
++
++Closing the three findings of the independent patch audit plus the E402 style defect. No gate
++status changed: no dataset was accepted, no provenance or transition check was relaxed, and no
++training ran.
++
++- **F1, reproducibility scoping.** The unscoped claim is gone from both places that carried it:
++  `integration/headless/README.md` (the line under the binary hash now reads "byte-identical to the
++  preceding build from the same build root and the same configuration â€¦ a build from a different
++  root is not byte-identical â€” see below") and the clean-room bullet above ("byte-identical to the
++  earlier build **from the same build root and configuration only**"). The hash stays recorded; it
++  is now described as a same-root check, consistent with the 15:05 correction.
++- **F2, notebook execution evidence.** All three notebooks were executed cell by cell in a
++  controlled local run (see the bullet above and Gate I). Evidence is kept in
++  `integration/kaggle/evidence/`: `notebook-execution-20261213T1524Z.json` (per-cell
++  `execution_count`, errors, stdout, source and executed-copy SHA-256, runner versions) plus an
++  executed copy of each notebook. Gate I now splits the row into what is verified (this local run)
++  and what is **NOT VERIFIED** (Kaggle kernel, Kaggle runtime smoke, dataset mount, GPU,
++  simulator smoke) instead of asserting a blanket "executed on Linux".
++- **F3, encoding.** The BOM is stripped from this file. Six double-encoded em dashes, one
++  double-encoded en dash and two U+FFFD replacement characters were repaired to `â€”`, `â€“` and `â€”`
++  respectively; the replacement characters sat in the A03 and B01 headings, whose siblings all read
++  "Audit repair Xnn â€” â€¦", so the em dash is the intended character. Compared after normalising the
++  original with the same mapping, the text is byte-identical, so no wording changed. Two
++  documents still carry inherited mojibake from the archive and were left untouched as out of
++  scope: `docs/phase7-rl-self-play-plan.md` and `docs/rl-readiness-execution-journal.md`.
++- **E402.** `integration/ml/smoke_test.py` no longer inserts its own directory on `sys.path` and
++  both `# noqa: E402` markers are gone, along with the now-unused `import sys`. The imports work
++  from the script itself, from pytest run in `integration/ml` and run at the repository root, and
++  from `smoke_notebook.ipynb`, whose first cell already puts `integration/ml` on `sys.path`.
++  Re-measured after the edit: `smoke_test.py` exit 0 with `checks_passed: 3`, `test_arena_env.py`
++  6 passed from both working directories.
++- **Regression check.** `integration/docs/test_doc_claims.py` (9 tests) pins every claim above:
++  no BOM, no mojibake in the corrected documents and only in the two named documents elsewhere, the
++  scoped reproducibility wording, the verified/NOT VERIFIED split in Gate I, notebook evidence that
++  still matches the notebooks it cites, every training cell recorded as a refusal, and the absence
++  of the `sys.path` shim. On the pre-correction tree the same file reports 9 failed; on this tree 9
++  passed.
++- **Delivery.** These corrections ship as `patches/c01-audit-corrections.patch`, applied after the
++  seven retained patches. Those seven files and their SHA-256 values are unchanged, and their rows
++  in `docs/c01-windows-validation-handoff.md` remain valid.
++
++### 2026-12-13 15:45 UTC â€” eight-patch chain verified and Windows validation script prepared
++
++No gate moved: dataset acceptance, provenance, transition verification and the training prohibition
++are untouched, and no training ran.
++
++- **PASS â€” eight-patch chain on a fresh extraction.** The original archive
++  (`retrocycles-source-audit.zip`, SHA-256 `a0d6b369504dc70efed590e28b3f1090da1200b143700d277c0b317e89554db4`)
++  was extracted cleanly and all eight patches
++  (`provenance-executable-machine`, `provenance-header-tests`, `c01-steering-module`,
++  `c01-steering-abi`, `c01-measurement-window`, `c01-docs`, `phase7-headless-and-ml`,
++  `c01-audit-corrections`) applied with `patch -p1` 8/8 rc=0 and `git apply` 8/8 rc=0; the
++  `git apply` tree is identical to the `patch -p1` tree. All eight patch SHA-256 values were
++  re-read from the delivered files this run; the seven original digests are unchanged
++  (`aea054d0â€¦`, `acb8fdf7â€¦`, `5e1fca9aâ€¦`, `d33531b0â€¦`, `cdc2df5bâ€¦`, `006470f4â€¦`, `db929d31â€¦`) and
++  the incremental patch is `7f55657350e464c4f6d0247919b41a759f9a595145e0ff6c7b869e978cea5a46`.
++- **PASS â€” nine build-critical file hashes.** All nine files of the handoff section 1 table match
++  on the freshly patched extraction.
++- **PASS â€” C++ measurement-window/gate test.** `g++ -std=c++11 -Wall -Wextra -Werror` compiled
++  `integration/bridge/cpp_tests/c01_measurement_window_test.cpp` and the binary exited 0 with
++  "c01 measurement window tests passed".
++- **PASS (static) â€” validation script.** `integration/c01-windows-validation.ps1` automates the
++  handoff end to end (tool check, archive gate, fresh extraction, eight-patch chain, nine-file
++  hash gate, Rust tests and release build, C++ test, native build with provenance, bridge
++  inventory, ABI symbol check, packaging with hash equality, positive and negative controls,
++  artifact preservation, `validation-summary.json`). Static structure checks pass. Script
++  execution under PowerShell, the native Windows compile/link, packaging and both live controls
++  are **NOT TESTED** here â€” no Windows host in this workspace; they are exactly what the script
++  run on the operator's machine settles.
++- **BLOCKED (environment) â€” Windows-native compile, link and live capture.** Unchanged from the
++  handoff: 32-bit MinGW, the pinned client build and a human player are needed. The script is the
++  handoff's executable form.
++
+ ## Exact blockers / next actions
+ 
+ 1. Extend the native transition identity stream with a verifiable causal reference to native event identity where the engine can support it; keep aggregate, multiple, ambiguous, and unavailable outcomes unpromoted. Then prove the full source-observation/action/event chain on fresh captures.
+@@ -37,17 +209,17 @@
+ 7. Complete Kaggle kernel/runtime smoke after a valid simulator and dataset are available; report credential requirements without exposing secrets.
+ 8. Investigate and resolve or formally disposition strict Clippy diagnostics; do not suppress warnings to make the gate green.
+ 
+-**Final gate:** `READY FOR KAGGLE Ã¢â‚¬â€� NO`. Training remains explicitly prohibited by the active task constraints.
+-
+-## Audit repair A01 Ã¢â‚¬â€� packed-record safe readers
++**Final gate:** `READY FOR KAGGLE â€” NO`. Training remains explicitly prohibited by the active task constraints.
++
++## Audit repair A01 â€” packed-record safe readers
+ 
+ **Status: COMPLETE.** All public offset-reader APIs in the transition, outcome and transition-link record/header pairs now use checked offsets and bounded byte slices. Regression tests cover every field width, valid and invalid boundary offsets, `usize::MAX`, unaligned packed fields, and endian sentinels. Fixed records reject non-exact lengths; chunk arithmetic is checked before allocation. Wire sizes/layouts remain 112, 92 and 96 bytes.
+ 
+ Debug and release A01 regressions pass (3 passed in each profile); workspace debug/release and bridge CLI/recorded-session integration tests pass. Native C++ ABI assertions confirm the three wire sizes and transition-link alignment/offsets. The target-scoped `git diff --cached --check` passed using a temporary alternate Git index/object directory for the three untracked modules; the repository index and object database were unchanged. The unrelated `integration/original-source.patch` whitespace does not affect this scoped gate. Details and commands are in `docs/rl-readiness-execution-journal.md`.
+-## Audit repair A02 Ã¢â‚¬â€� C ABI session-ID buffer safety
++## Audit repair A02 â€” C ABI session-ID buffer safety
+ 
+ **Status: COMPLETE.** The exported `#[unsafe(no_mangle)] unsafe extern "C"` setter keeps its existing ABI signature and session-ID semantics. It rejects null or non-32 lengths before reading, consumes exactly 32 readable ASCII hex bytes without requiring NUL, decodes into temporary storage, and commits only after complete validation. The guard-page regression directly calls the exported setter with the 32-byte span ending at `PAGE_NOACCESS`; malformed input leaves the current ID unchanged. The C header declaration was checked against the function-pointer signature with a native C++ `static_assert`; Rust recorder binding now uses the same setter. Workspace debug/release, i686 GNU/MSVC bridge, integration, formatting and scoped whitespace checks pass. Exact evidence is in the journal. A03 remains untouched.
+-## Audit repair A03 Ã¯Â¿Â½ dataset training eligibility
++## Audit repair A03 â€” dataset training eligibility
+ 
+ **Status: COMPLETE (containment).** Structural validity and content integrity are separate from training eligibility. DATASETv2 file/manifest/hash validity cannot establish native training authority. Current schema lacks the independent session-bound causal proof and origin policy required for a positive result, so every file-only path withholds eligibility. Production transition matching remains fail-closed.
+ 
+@@ -58,7 +230,7 @@
+ 
+ Training/data readiness gate E remains **BLOCKED** until independently established causal references, genuine provenance and a qualifying dataset exist. No A01/A02 rework, dataset generation or training was performed here.
+ 
+-## Audit repair B01 Ã¯Â¿Â½ FFI statuses and stats contracts
++## Audit repair B01 â€” FFI statuses and stats contracts
+ 
+ **Status: COMPLETE.** Transition, outcome and transition-link begin calls now report `-1` disabled, `0` invalid/startup error, and `1` only after successful startup. Outcome current and final stats report `sizeof(OutcomeRecorderStats)`. Rust signed return types now match the C `int` declarations for the session-ID setter and offline-linkage function; callers and ABI documentation are aligned.
+ 
+@@ -77,7 +249,7 @@
+ Host workspace debug/release passed (engine 42, bridge 482 passed / 28 ignored, dataset CLI 3, recorded-session integration 3). i686 GNU and MSVC bridge debug/release runs each passed (482 passed / 28 ignored). Native fixture, negative tests, exact-package PE/import/resource/symbol validation, formatting and scoped diff checks passed. Exact commands, pinned source revisions, changed-file inventory and compiler warnings are recorded in `docs/rl-readiness-execution-journal.md`.
+ 
+ **C01 is unblocked and remains not started.** No recording, dataset generation or RL training was performed. No staging or commit was performed.
+-## Audit repair C01 Ã¢â‚¬â€� bounded recording capacity
++## Audit repair C01 â€” bounded recording capacity
+ 
+ **Status: IMPLEMENTED; verification in progress.** Route capture capacity is bounded at 4,096 observations: five minutes at up to 12.8 observations/second (3,840 expected), with a hard incomplete status beyond capacity. Existing v1 record encoding and ABI remain unchanged. Native summaries now expose remaining route capacity and totals for all recording streams. Stage 1 and Stage 2 designs are updated. Boundary/readback/conservation and over-budget refusal regressions are added. See the execution journal for exact commands/results; full-length live capture acceptance remains outstanding.
+ C01 refinement: route chunks are grouped into four hard-bounded segments of 64 chunks (1,024 observations) each. `segments-v1.csv` uses atomic partial/final writing and readback, explicit chunk and record boundaries, first/last route keys, per-segment manifest-row SHA-256, previous-receipt SHA-256 and a receipt hash. Flat ARNROU01 chunks and manifest rows remain in place. New manifests require segment receipts; legacy manifests without the marker remain readable. Reconciliation rejects missing, partial, or altered receipts. At 1,025 observations, chunk 64 begins segment 1; over 4,096 observations produces capacity drops and an incomplete manifest.
+@@ -87,7 +259,7 @@
+ 
+ ### C01 full-length capture acceptance attempt (2026-12-13)
+ 
+-**Status: NOT COMPLETE Ã¢â‚¬â€� both required sessions were not run.** The repository documents the workload as five minutes at up to 12.8 submitted observations/second (3,840 expected; 4,096 hard capacity). The production capture path requires actual Local Game play and normal shutdown; no noninteractive gameplay driver is available. The benchmark script and prior ~16Ã¢â‚¬â€œ17-second live sessions are not substitutes. No new capture directories or artifacts were created, and no reconciliation command was run.
++**Status: NOT COMPLETE â€” both required sessions were not run.** The repository documents the workload as five minutes at up to 12.8 submitted observations/second (3,840 expected; 4,096 hard capacity). The production capture path requires actual Local Game play and normal shutdown; no noninteractive gameplay driver is available. The benchmark script and prior ~16â€“17-second live sessions are not substitutes. No new capture directories or artifacts were created, and no reconciliation command was run.
+ 
+ | Session | New capture path | Command / run | Reconciliation | Result |
+ |---|---|---|---|---|
+@@ -234,3 +406,41 @@
+ Release bridge tests: 492 passed, 0 failed, 28 ignored. C++ sampler regression passed; native Windows build completed 105/105. New package `build/c01-native-package-20261213-mixedturn-a`, executable SHA-256 `0986BEA43491D389207ACE4C992B3D0A2AE93BA9A35B176B04D1E65DCEA98E04`; manifest SHA-256 `BCC6A01D47A4E21A056C614D8BA784BBB5A824FF043A28A17E6F736B9E942235`, all 137 rows verified. Static package validation passed. No game, preflight, or capture was launched.
+ 
+ **Next dependency:** manually run the recording-disabled 300-second preflight using the exact command in the latest journal entry. Do not start Session 1 until the complete preflight passes. Both five-minute captures, independent review, and full reconciliation remain required; C01 is not complete.
++
++### 2026-12-13 17:20 UTC â€” native integration reconstructed; the flow is now nine patches
++
++No gate moved: dataset acceptance, provenance, transition verification and the training prohibition
++are untouched, and no training ran. No capture data, action identities, observations or transition
++links were created or simulated.
++
++- **PASS â€” nine-patch flow on a fresh extraction.** The archive
++  (`a0d6b369504dc70efed590e28b3f1090da1200b143700d277c0b317e89554db4`) was extracted four times.
++  The eight root patches applied with `patch -p1 --fuzz=0` 8/8 rc=0 and with `git apply`
++  (check+apply) 8/8 rc=0; `diff -r` between the two resulting trees is empty, all 36 declared files
++  are byte-equal across both, and the nine build-critical hashes of the handoff match
++  (`sha256sum -c` rc=0).
++- **PASS â€” row 9 applies to pristine upstream.** `patches/c01-native-integration-reconstructed.patch`
++  (69,979 bytes, `a328edf4f1c86f307c75f05dbd68a70afca8f9fa1925ae087ead7beeb7e071b2`, 17 files,
++  +1120/-25) passes `git apply --check` and `git apply` on a clean `c8489cf5` worktree (rc=0, one
++  cosmetic "new blank line at EOF" warning inherited from the archived copy). The result equals the
++  archive's `upstream/armagetronad` in every file once line endings are normalised; the only
++  differences are that the archive's upstream tree is stored with CRLF throughout and two
++  directories (`.devcontainer`, `.flow`) are absent from the archive.
++- **PASS â€” row 9 reverse check and its controls.** `git apply -R --ignore-whitespace --check`
++  returns 0 on the archive's `upstream/armagetronad` and on pristine-plus-patch; it returns 1 on a
++  clean `c8489cf5` and 1 on a copy with one character changed in `src/tron/gGame.cpp`. It returns 0
++  on a whitespace-only change inside a declared hunk: that is the documented cost of
++  `--ignore-whitespace`, which is itself required because the archive's upstream tree is CRLF and
++  the patch is LF (without the flag the check fails on identical content, rc=1).
++- **PASS â€” Rust and C++ on the final tree.** `cargo fmt --all -- --check` rc=0; `cargo test -p
++  retrocycles-arena-bridge --lib` 514 passed, 0 failed, 27 ignored, exit 0; the window/gate test
++  `cpp_tests/c01_measurement_window_test.cpp` compiles under `-std=c++11 -Wall -Wextra -Werror` and
++  prints "c01 measurement window tests passed", exit 0; `integration/docs/test_doc_claims.py`
++  9 passed, exit 0.
++- **PASS (static) â€” the validation script.** 382 lines, 22,191 bytes, ASCII, LF, no BOM, balanced
++  braces/parens/brackets; PS 7.7.1 `Parser::ParseFile` reports 0 errors and 2,265 tokens; no PS
++  7-only syntax is present, so the declared `#requires -Version 5.1` is not contradicted by the
++  language features used.
++- **NOT TESTED â€” everything after the first prompt.** Script execution under Windows PowerShell, the
++  `i686-pc-windows-gnu` compile/link, packaging, and the positive/negative/regression capture
++  controls still need the Windows machine and a human player (handoff section 8).

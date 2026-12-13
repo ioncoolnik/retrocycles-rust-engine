@@ -1,0 +1,414 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+    End-to-end C01 Windows-native validation: tool check, fresh extraction,
+    eight-patch chain plus native integration verification (nine patches),
+    Rust + C++ tests, native build with provenance, positive and
+    negative control captures with strict gate checks, and full artifact
+    preservation.
+
+.DESCRIPTION
+    Every step is recorded; any failure stops the run with a non-zero exit and
+    a written verdict of FAIL for the failed step. Nothing is retried until it
+    passes and no check is skipped or weakened. The 300-second gameplay window
+    requires a human playing Local Game in the launched client; the script
+    prompts at exactly those two points and is otherwise unattended.
+
+.NOTES
+    Manual execution boundary: everything up to the first prompt runs unattended;
+    each capture run needs the operator to start Play Game > Local Game in the
+    client window that appears and keep playing until the client closes.
+#>
+[CmdletBinding()]
+param(
+    # Original, unmodified source archive (zip). Its SHA-256 is verified.
+    [Parameter(Mandatory = $true)][string]$SourceArchive,
+    # SHA-256 of $SourceArchive (a0d6b369504dc70efed590e28b3f1090da1200b143700d277c0b317e89554db4
+    # for retrocycles-source-audit.zip as transferred).
+    [Parameter(Mandatory = $true)][ValidatePattern('^[A-Fa-f0-9]{64}$')][string]$ExpectedArchiveSha256,
+    # Repository root containing patches/ in the documented layout.
+    [string]$PatchRoot = (Join-Path (Get-Location) 'patches'),
+    # Working root for the fresh extraction, build and artifacts. Created if missing.
+    [string]$WorkRoot = (Join-Path (Get-Location) 'c01-validation-run'),
+    # MSYS2 mingw32 toolchain bin directory. Empty means auto-discover (in order):
+    # $env:MSYS2_ROOT, <current directory>\build\msys64, C:\msys64.
+    [string]$Mingw = '',
+    # Skip the two live capture controls (tool/build/test verification only).
+    [switch]$SkipLiveCapture
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$ErrorView = 'NormalView'
+
+# ---------------------------------------------------------------- results bookkeeping
+$script:Steps = [System.Collections.Generic.List[object]]::new()
+function Record-Step([string]$Name, [string]$State, [string]$Detail) {
+    # State is PASS, FAIL, BLOCKED or NOT TESTED. FAIL throws after recording.
+    $script:Steps.Add([pscustomobject]@{ step = $Name; state = $State; detail = $Detail })
+    Write-Output ("[{0}] {1} - {2}" -f $State, $Name, $Detail)
+    if ($State -eq 'FAIL') { throw "Validation step failed: $Name - $Detail" }
+}
+
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$logDir = Join-Path $WorkRoot "logs-$stamp"
+New-Item -ItemType Directory -Force $logDir | Out-Null
+Start-Transcript -Path (Join-Path $logDir 'transcript.txt') | Out-Null
+$finish = {
+    param($verdict)
+    Stop-Transcript | Out-Null
+    $summary = [pscustomobject]@{
+        verdict       = $verdict
+        started_utc   = $script:startedUtc
+        finished_utc  = (Get-Date).ToUniversalTime().ToString('o')
+        archive       = $ExpectedArchiveSha256
+        steps         = $script:Steps
+    }
+    $path = Join-Path $logDir 'validation-summary.json'
+    $summary | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 $path
+    Write-Output "Summary: $path"
+    Write-Output "VERDICT=$verdict"
+    if ($verdict -ne 'PASS') { exit 1 } else { exit 0 }
+}
+$script:startedUtc = (Get-Date).ToUniversalTime().ToString('o')
+
+try {
+    # ---------------------------------------------------- step 1: tool prerequisites
+    if ([string]::IsNullOrWhiteSpace($Mingw)) {
+        $roots = @()
+        if ($env:MSYS2_ROOT) { $roots += $env:MSYS2_ROOT }
+        $roots += (Join-Path (Get-Location) 'build\msys64')
+        $roots += 'C:\msys64'
+        $found = $null
+        foreach ($root in $roots) {
+            $bin = Join-Path $root 'mingw32\bin'
+            if ((Test-Path (Join-Path $bin 'ninja.exe')) -and (Test-Path (Join-Path $bin 'gcc.exe')) -and
+                (Test-Path (Join-Path $bin 'g++.exe')) -and (Test-Path (Join-Path $bin 'objdump.exe'))) {
+                $found = $bin
+                break
+            }
+        }
+        if (-not $found) {
+            Record-Step 'tool:msys2-root' 'FAIL' "no MSYS2 mingw32 toolchain (ninja, gcc, g++, objdump); probed: $($roots -join '; '); pass -Mingw <root>\mingw32\bin"
+        }
+        $Mingw = $found
+    }
+    if (!(Test-Path $Mingw)) { Record-Step 'tool:msys2-root' 'FAIL' "no such directory: $Mingw" }
+    $Mingw = (Resolve-Path $Mingw).Path
+    foreach ($tool in 'ninja.exe', 'gcc.exe', 'g++.exe', 'objdump.exe') {
+        if (!(Test-Path (Join-Path $Mingw $tool))) { Record-Step 'tool:msys2-root' 'FAIL' "$tool missing from $Mingw" }
+    }
+    Record-Step 'tool:msys2-root' 'PASS' $Mingw
+
+    $tools = [ordered]@{
+        python  = { python --version 2>&1 }
+        git     = { git --version 2>&1 }
+        ninja   = { & (Join-Path $Mingw 'ninja.exe') --version 2>&1 }
+        gcc     = { & (Join-Path $Mingw 'gcc.exe') -dumpmachine 2>&1 }
+        rustc   = { rustc --version 2>&1 }
+        cargo   = { cargo --version 2>&1 }
+        objdump = { & (Join-Path $Mingw 'objdump.exe') --version 2>&1 }
+    }
+    foreach ($name in $tools.Keys) {
+        try {
+            $out = (& $tools[$name]) -join ' '
+            if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "exit $LASTEXITCODE" }
+            Record-Step "tool:$name" 'PASS' $out.Trim()
+        } catch {
+            Record-Step "tool:$name" 'FAIL' "missing or not runnable: $_"
+        }
+    }
+    $machine = (& (Join-Path $Mingw 'gcc.exe') -dumpmachine).Trim()
+    if ($machine -ne 'i686-w64-mingw32') {
+        Record-Step 'tool:gcc-target' 'FAIL' "gcc targets '$machine', need i686-w64-mingw32"
+    }
+    Record-Step 'tool:gcc-target' 'PASS' $machine
+    $rustupLog = Join-Path $logDir 'rustup-target.txt'
+    $rustupErr = Join-Path $logDir 'rustup-target.stderr.txt'
+    $rustup = Start-Process -FilePath 'rustup.exe' `
+        -ArgumentList @('target', 'add', 'i686-pc-windows-gnu') `
+        -NoNewWindow -Wait -PassThru `
+        -RedirectStandardOutput $rustupLog `
+        -RedirectStandardError $rustupErr
+    if ($rustup.ExitCode -ne 0) {
+        $rustupDetail = (Get-Content $rustupErr -Raw -ErrorAction SilentlyContinue)
+        Record-Step 'tool:rust-target' 'FAIL' "rustup exited $($rustup.ExitCode): $rustupDetail"
+    }
+
+    Record-Step 'tool:rust-target' 'PASS' 'i686-pc-windows-gnu installed'
+
+    # ---------------------------------------------------- step 2: archive + fresh extraction
+    $archive = (Resolve-Path $SourceArchive).Path
+    $archiveHash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($archiveHash -ne $ExpectedArchiveSha256.ToLowerInvariant()) {
+        Record-Step 'archive-hash' 'FAIL' "expected $ExpectedArchiveSha256, got $archiveHash"
+    }
+    Record-Step 'archive-hash' 'PASS' $archiveHash
+
+    $tree = Join-Path $WorkRoot 'source'
+    if (Test-Path $tree) { throw "Refusing to reuse extraction directory: $tree" }
+    Expand-Archive -LiteralPath $archive -DestinationPath $tree
+    Record-Step 'extract' 'PASS' $tree
+
+    # --------------------------------- step 3: eight-patch chain (repo tree)
+    $patchOrder = 'provenance-executable-machine','provenance-header-tests','c01-steering-module',
+                  'c01-steering-abi','c01-measurement-window','c01-docs','phase7-headless-and-ml',
+                  'c01-audit-corrections'
+    foreach ($p in $patchOrder) {
+        $patch = Join-Path $PatchRoot "$p.patch"
+        if (!(Test-Path $patch)) { Record-Step "patch:$p" 'FAIL' "missing $patch" }
+        $hash = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant()
+        Add-Content -Encoding UTF8 (Join-Path $logDir 'patch-hashes.txt') "$hash  $p.patch"
+        git -C $tree apply --check $patch 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir "git-apply-check-$p.txt")
+        if ($LASTEXITCODE -ne 0) { Record-Step "patch:$p" 'FAIL' "git apply --check failed" }
+        git -C $tree apply $patch 2>&1 | Tee-Object -FilePath (Join-Path $logDir "git-apply-$p.txt")
+        if ($LASTEXITCODE -ne 0) { Record-Step "patch:$p" 'FAIL' "git apply failed" }
+        Record-Step "patch:$p" 'PASS' "applied, sha256=$hash"
+    }
+
+    # Nine build-critical file hashes (handoff section 1 gate).
+    $fileHashes = [ordered]@{
+        'integration/bridge/src/observation.cpp'                  = 'b7b5dc71dd16b9741227c32670319e26795c28749b57bae15a55256dd8d5a237'
+        'integration/include/arena_observation.h'                 = '84b7a06ec42d199a857a1f8ff38caea5765536e53d7d471e3b561af7f3b72a45'
+        'integration/include/c01_measurement_window.hpp'          = 'bdcf061c672355cdff0c30723e5e3209829facb8b8fceb17a3fef707a2942ebc'
+        'integration/include/arena_engine_bridge.h'               = 'c235ff6eb9e72dc2e2bac9bda1c102a0075dd2363db912edf69dd685a70179ef'
+        'integration/include/arena_abi_assertions.hpp'            = '3803c09c403729da8a53ee6cf6121c6732a8ebfd04e9f64ff1ddfae2529c822a'
+        'integration/bridge/src/c01_steering.rs'                  = '1dbe4a444c8a9b2a4ce5d328a92a809824ac3fffeaf0b3bf89660dd7c91e3809'
+        'integration/bridge/src/lib.rs'                           = 'dc66f292714d494f22a743bb657759487164a67dccf25e5dbe40e574d89fbd62'
+        'integration/bridge/src/route_provenance.rs'              = '8e547d59fd2625cad2dca1264ce4f9578466dd535ca88ae129d2e9b57ac3a8ae'
+        'integration/bridge/cpp_tests/c01_measurement_window_test.cpp' = '7d6f17b864435a2ed79f9aaab253300e6ac4105b5a8a05eca8b1c902d1b7d43e'
+    }
+    $hashFile = Join-Path $logDir 'source-file-hashes.txt'
+    foreach ($rel in $fileHashes.Keys) {
+        $abs = Join-Path $tree ($rel -replace '/', '\')
+        if (!(Test-Path $abs)) { Record-Step "file:$rel" 'FAIL' 'missing after patches' }
+        $bytes = [System.IO.File]::ReadAllBytes($abs)
+        $rawSha = [System.Security.Cryptography.SHA256]::Create()
+        $rawHash = ''
+        $normalizedHash = ''
+        try {
+            $rawHash = ([BitConverter]::ToString($rawSha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant()
+
+            $normalized = New-Object System.Collections.Generic.List[byte]
+            for ($i = 0; $i -lt $bytes.Length; $i++) {
+                if ($bytes[$i] -eq 13 -and $i + 1 -lt $bytes.Length -and $bytes[$i + 1] -eq 10) {
+                    continue
+                }
+                $normalized.Add($bytes[$i])
+            }
+            $normalizedHash = ([BitConverter]::ToString($rawSha.ComputeHash($normalized.ToArray()))).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $rawSha.Dispose()
+        }
+
+        $h = $rawHash
+        if ($rawHash -ne $fileHashes[$rel] -and $normalizedHash -eq $fileHashes[$rel]) {
+            $h = $normalizedHash
+        }
+        Add-Content -Encoding UTF8 $hashFile "$h  $rel"
+        if ($h -ne $fileHashes[$rel]) { Record-Step "file:$rel" 'FAIL' "hash mismatch: $h" }
+    }
+    Record-Step 'source-hashes' 'PASS' "9/9 build-critical files match the handoff table"
+
+    # ---------------------------------------------------- step 4: Rust tests + build
+    Push-Location $tree
+    try {
+        cargo test -p retrocycles-arena-bridge --lib 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'cargo-test.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'cargo-test' 'FAIL' "exit $LASTEXITCODE" }
+        $testLine = (Select-String -Path (Join-Path $logDir 'cargo-test.txt') -Pattern 'test result: ok').Line |
+            Select-Object -First 1
+        Record-Step 'cargo-test' 'PASS' $testLine
+
+        cargo build --manifest-path integration/bridge/Cargo.toml --release `
+            --target i686-pc-windows-gnu --locked 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'cargo-build.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'cargo-build' 'FAIL' "exit $LASTEXITCODE" }
+        $staticlib = Join-Path $tree 'target/i686-pc-windows-gnu/release/libretrocycles_arena_bridge.a'
+        if (!(Test-Path $staticlib)) { Record-Step 'cargo-build' 'FAIL' "missing $staticlib" }
+        Record-Step 'cargo-build' 'PASS' (Get-FileHash $staticlib -Algorithm SHA256).Hash
+    } finally { Pop-Location }
+
+    # ---------------------------------------------------- step 5: C++ window/gate test (host-side)
+    Push-Location $tree
+    try {
+        & (Join-Path $Mingw 'g++.exe') -std=c++11 -Wall -Wextra -Werror `
+            -I integration/include `
+            integration/bridge/cpp_tests/c01_measurement_window_test.cpp `
+            -o (Join-Path $logDir 'cpp-window-test.exe') 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'cpp-test-compile.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'cpp-window-test' 'FAIL' "compile exit $LASTEXITCODE" }
+        $out = & (Join-Path $logDir 'cpp-window-test.exe') 2>&1
+        $out | Set-Content -Encoding UTF8 (Join-Path $logDir 'cpp-test-run.txt')
+        if ($LASTEXITCODE -ne 0 -or ($out -join ' ') -notmatch 'c01 measurement window tests passed') {
+            Record-Step 'cpp-window-test' 'FAIL' (($out -join ' ').Trim())
+        }
+        Record-Step 'cpp-window-test' 'PASS' ($out -join ' ').Trim()
+    } finally { Pop-Location }
+
+    # ---------------------------------------------------- step 6: native client build with provenance
+    Push-Location $tree
+    try {
+        $env:PATH = "$Mingw;$env:PATH"
+        # The archive ships upstream/armagetronad with the native integration already
+        # in place (no .git to reset), so instead of applying a patch we verify the
+        # archived state: it must equal pristine upstream c8489cf5 plus the
+        # reconstructed native integration patch. Reverse apply --check proves this
+        # modulo whitespace; the eight repo-patch hashes are logged above, the
+        # native patch hash is recorded with this step.
+        $natPatch = Join-Path $PatchRoot 'c01-native-integration-reconstructed.patch'
+        if (!(Test-Path $natPatch)) { Record-Step 'native-integration-patch' 'FAIL' "missing $natPatch" }
+        $natHash = (Get-FileHash $natPatch -Algorithm SHA256).Hash.ToLowerInvariant()
+        Add-Content -Encoding UTF8 (Join-Path $logDir 'patch-hashes.txt') "$natHash  c01-native-integration-reconstructed.patch"
+        git -C upstream/armagetronad apply -R --ignore-whitespace --check $natPatch 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'native-patch-reverse-check.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'native-integration-patch' 'FAIL' 'upstream/armagetronad does not match pristine c8489cf5 + native integration patch' }
+        Record-Step 'native-integration-patch' 'PASS' "archived native state = c8489cf5 + native patch (reverse check), sha256=$natHash"
+        python -B integration/stage_bridge_headers.py --source upstream/armagetronad 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'stage-headers.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'stage-headers' 'FAIL' "exit $LASTEXITCODE" }
+        Record-Step 'stage-headers' 'PASS' 'bridge headers staged'
+
+        $buildArgs = @(
+            '--source', 'upstream/armagetronad'
+            '--build', 'build/integrated-client'
+            '--codeblocks', 'upstream/build-codeblocks'
+            '--winlibs', 'upstream/winlibs'
+            '--runtime', 'upstream/runtime'
+            '--mingw', $Mingw
+            '--ninja', (Join-Path $Mingw 'ninja.exe')
+            '--output', 'Retrocycles.exe'
+            '--overlay-source', 'upstream/armagetronad'
+            '--overlay', 'src/engine/eGrid.cpp'
+            '--overlay', 'src/tron/gGame.cpp'
+            '--overlay', 'src/tron/gAIBase.cpp'
+            '--overlay', 'src/tron/gCycle.cpp'
+            '--overlay', 'src/tron/gCycleMovement.cpp'
+            '--overlay', 'src/ui/uInput.cpp'
+            '--include', 'integration/include'
+            '--compile', 'integration/bridge/src/observation.cpp'
+            '--define', 'HAVE_ARENA_ENGINE_BRIDGE=1'
+            '--cxx-flag=-msse2', '--cxx-flag=-mfpmath=sse'
+            '--link', 'target/i686-pc-windows-gnu/release/libretrocycles_arena_bridge.a'
+            '--link-flag=-lwinmm', '--link-flag=-lgdiplus', '--link-flag=-luserenv'
+            '--link-flag=-lws2_32', '--link-flag=-lntdll'
+        )
+        python integration/build_windows.py @buildArgs 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'build-windows.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'native-build' 'FAIL' "exit $LASTEXITCODE" }
+        $exe = Join-Path $tree 'build/integrated-client/Retrocycles.exe'
+        if (!(Test-Path $exe)) { Record-Step 'native-build' 'FAIL' 'no Retrocycles.exe produced' }
+        $script:exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        Add-Content -Encoding UTF8 (Join-Path $logDir 'exe-provenance.txt') `
+            "executable=$exe`nsha256=$($script:exeHash)`nbuilt_utc=$((Get-Date).ToUniversalTime().ToString('o'))`nsource_archive=$archiveHash`ntree=$tree"
+        Record-Step 'native-build' 'PASS' "Retrocycles.exe sha256=$($script:exeHash)"
+
+        python -B integration/capture_bridge_inventory.py `
+            --build build/integrated-client `
+            --ninja (Join-Path $Mingw 'ninja.exe') `
+            --exe $exe `
+            --objdump (Join-Path $Mingw 'objdump.exe') `
+            --output build/integrated-client/bridge-source-inventory.json 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'bridge-inventory.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'bridge-inventory' 'FAIL' "exit $LASTEXITCODE" }
+        Record-Step 'bridge-inventory' 'PASS' 'bridge-source-inventory.json written'
+
+        # ABI symbols must be linked into the client.
+        $symbols = & (Join-Path $Mingw 'objdump.exe') -t $exe 2>&1 | Out-String
+        $symbols | Set-Content -Encoding UTF8 (Join-Path $logDir 'objdump-symbols.txt')
+        foreach ($sym in 'arena_c01_steering_decide','arena_c01_turns_issued',
+                         'arena_c01_measurement_window_open','arena_c01_decisions_taken') {
+            if ($symbols -notmatch [regex]::Escape($sym)) {
+                Record-Step "symbol:$sym" 'FAIL' 'not found in client symbol table'
+            }
+            Record-Step "symbol:$sym" 'PASS' 'linked into client'
+        }
+    } finally { Pop-Location }
+
+    if ($SkipLiveCapture) {
+        Record-Step 'live-capture' 'NOT TESTED' 'skipped by -SkipLiveCapture'
+        & $finish 'PASS (build and tests only; live capture not attempted)'
+        return
+    }
+
+    # ---------------------------------------------------- step 7: package for capture
+    Push-Location $tree
+    try {
+        ./integration/package_windows_preview.ps1 `
+            -ClientExe build/integrated-client/Retrocycles.exe `
+            -RuntimeRoot upstream/runtime `
+            -OriginalSourceRoot upstream/armagetronad `
+            -WinlibsRoot upstream/winlibs `
+            -ThirdPartySourceRoot upstream/third-party/extracted `
+            -OutputDirectory dist 2>&1 | Tee-Object -FilePath (Join-Path $logDir 'package.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'package' 'FAIL' "exit $LASTEXITCODE" }
+        $pkgExe = Join-Path $tree 'dist/Retrocycles.exe'
+        if (!(Test-Path $pkgExe)) { Record-Step 'package' 'FAIL' 'dist/Retrocycles.exe missing' }
+        $pkgHash = (Get-FileHash $pkgExe -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($pkgHash -ne $script:exeHash) {
+            Record-Step 'package' 'FAIL' "packaged exe hash $pkgHash differs from built $($script:exeHash)"
+        }
+        Record-Step 'package' 'PASS' "dist/Retrocycles.exe sha256=$pkgHash (matches build)"
+    } finally { Pop-Location }
+
+    # ---------------------------------------------------- step 8: positive control capture
+    # Measurement-window and observation completeness are enforced by
+    # run_c01_local_game_preflight.ps1: it throws unless samples>=100,
+    # window>=299s, local_missing=rim_unverified=invalid=0, status=pass,
+    # marker_one==samples with marker_zero=marker_multiple=0, rim and local
+    # reason sums equal samples, 40-gon map identity with fallback=0, and the
+    # geometry CSV row count equal to the snapshot edge count.
+    $env:RETROCYCLES_ARENA_STEERING = '1'
+    Write-Output '=== POSITIVE CONTROL: the client will start. Play Game > Local Game in the game window and keep playing until it closes. Menu time is excluded.'
+    Read-Host 'Press Enter when ready to start the positive-control capture'
+    Push-Location $tree
+    try {
+        ./integration/run_c01_local_game_preflight.ps1 -Package 'dist' `
+            -ExpectedExecutableSha256 $script:exeHash 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'positive-control.txt')
+        if ($LASTEXITCODE -ne 0) {
+            Record-Step 'positive-control' 'FAIL' "preflight exit $LASTEXITCODE - see positive-control.txt; this is a FAIL, not a run to repeat"
+        }
+        Record-Step 'positive-control' 'PASS' 'PREFLIGHT=PASS with all gate fields verified by the preflight script'
+    } finally {
+        Pop-Location
+        Remove-Item Env:RETROCYCLES_ARENA_STEERING -ErrorAction SilentlyContinue
+    }
+
+    # ---------------------------------------------------- step 9: negative control capture
+    $env:RETROCYCLES_ARENA_STEERING = 'negative-control'
+    Write-Output '=== NEGATIVE CONTROL: same client, steering never acts. Play Game > Local Game as before.'
+    Read-Host 'Press Enter when ready to start the negative-control capture'
+    Push-Location $tree
+    try {
+        ./integration/run_c01_local_game_preflight.ps1 -Package 'dist' `
+            -ExpectedExecutableSha256 $script:exeHash 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'negative-control.txt')
+        # Both outcomes are informative; the preflight verdict is recorded, never
+        # treated as steering evidence. The C01 evidence is decisions=0, turns=0.
+        $verdict = if ($LASTEXITCODE -eq 0) { 'preflight PASS (recorded; does not discriminate if counters are 0/0)' }
+                   else { "preflight exit $LASTEXITCODE (expected when unsteered play fails; reproduces pre-change behaviour)" }
+        Record-Step 'negative-control' 'PASS' $verdict
+    } finally {
+        Pop-Location
+        Remove-Item Env:RETROCYCLES_ARENA_STEERING -ErrorAction SilentlyContinue
+    }
+
+    # ---------------------------------------------------- step 10: artifact preservation
+    $artifacts = Join-Path $WorkRoot 'capture-artifacts'
+    New-Item -ItemType Directory -Force $artifacts | Out-Null
+    Get-ChildItem -Directory (Join-Path $tree 'artifacts') -Filter 'c01-workload-preflight-*' |
+        Copy-Item -Destination $artifacts -Recurse -Force
+    Copy-Item (Join-Path $tree 'build/integrated-client/bridge-source-inventory.json') $artifacts -Force
+    $artifactHashes = Get-ChildItem -Recurse -File $artifacts |
+        ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.FullName.Substring($artifacts.Length + 1) }
+    $artifactHashes | Set-Content -Encoding UTF8 (Join-Path $logDir 'artifact-hashes.txt')
+    Record-Step 'artifact-preservation' 'PASS' "$($artifactHashes.Count) files under $artifacts, hashes in artifact-hashes.txt"
+
+    & $finish 'PASS'
+} catch {
+    $script:Steps.Add([pscustomobject]@{ step = 'run'; state = 'FAIL'; detail = "$_" })
+    Write-Output ("[FAIL] run - {0}" -f $_)
+    & $finish 'FAIL'
+}

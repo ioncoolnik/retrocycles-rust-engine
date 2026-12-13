@@ -95,8 +95,7 @@ jobs:
         run: |
           git -C upstream/armagetronad apply --check "$env:GITHUB_WORKSPACE/integration/original-source.patch"
           git -C upstream/armagetronad apply "$env:GITHUB_WORKSPACE/integration/original-source.patch"
-          New-Item -ItemType Directory -Force upstream/armagetronad/integration/include | Out-Null
-          Copy-Item integration/include/arena_engine_bridge.h upstream/armagetronad/integration/include/
+          python -B integration/stage_bridge_headers.py --source upstream/armagetronad
 
       - name: Build Win32 Rust bridge
         shell: pwsh
@@ -127,6 +126,13 @@ jobs:
             '--output', 'Retrocycles.exe'
             '--overlay-source', 'upstream/armagetronad'
             '--overlay', 'src/engine/eGrid.cpp'
+            '--overlay', 'src/tron/gGame.cpp'
+            '--overlay', 'src/tron/gAIBase.cpp'
+            '--overlay', 'src/tron/gCycle.cpp'
+            '--overlay', 'src/tron/gCycleMovement.cpp'
+            '--overlay', 'src/ui/uInput.cpp'
+            '--include', 'integration/include'
+            '--compile', 'integration/bridge/src/observation.cpp'
             '--define', 'HAVE_ARENA_ENGINE_BRIDGE=1'
             '--cxx-flag=-msse2', '--cxx-flag=-mfpmath=sse'
             '--link', 'target/i686-pc-windows-gnu/release/libretrocycles_arena_bridge.a'
@@ -137,10 +143,32 @@ jobs:
           if (-not (Test-Path build/integrated-client/Retrocycles.exe)) {
             throw 'Integrated client was not produced'
           }
+          python -B integration/capture_bridge_inventory.py `
+            --build build/integrated-client `
+            --ninja (Join-Path $mingw 'ninja.exe') `
+            --exe build/integrated-client/Retrocycles.exe `
+            --objdump (Join-Path $mingw 'objdump.exe') `
+            --output build/integrated-client/bridge-source-inventory.json
+          python -B integration/run_b03_native_abi.py `
+            --gcc (Join-Path $mingw 'gcc.exe') `
+            --gxx (Join-Path $mingw 'g++.exe') `
+            --archive target/i686-pc-windows-gnu/release/libretrocycles_arena_bridge.a `
+            --include integration/include `
+            --output build/integrated-client/b03-native-abi
+          python -B integration/test_b03_abi.py `
+            --cxx (Join-Path $mingw 'g++.exe') `
+            --include integration/include `
+            --build-include build/integrated-client/generated `
+            --output build/integrated-client/b03-negative-abi
           $symbols = & (Join-Path $mingw 'objdump.exe') -t build/integrated-client/Retrocycles.exe
           if ($symbols -notmatch 'arena_checked_half_edge_intersection' -or
-              $symbols -notmatch 'arena_unchecked_half_edge_intersection') {
-            throw 'Integrated client does not contain both Rust bridge symbols'
+              $symbols -notmatch 'arena_unchecked_half_edge_intersection' -or
+              $symbols -notmatch 'arena_validate_and_construct' -or
+              $symbols -notmatch 'arena_shadow_begin' -or
+              $symbols -notmatch 'arena_route_record_begin' -or
+              $symbols -notmatch 'arena_route_record_submit' -or
+              $symbols -notmatch 'arena_route_record_finish') {
+            throw 'Integrated client is missing a Rust bridge symbol'
           }
 
       - name: Package binary and corresponding source
@@ -177,6 +205,8 @@ jobs:
 
       - name: Verify packages and independent launch
         shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
         run: |
           $dist = Join-Path $env:GITHUB_WORKSPACE 'dist'
           foreach ($line in Get-Content (Join-Path $dist 'SHA256SUMS.txt')) {
@@ -195,6 +225,8 @@ jobs:
             $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($actual -ne $parts[0]) { throw "Package manifest mismatch: $($parts[1])" }
           }
+          python -B integration/validate_integrated_build.py $package `
+            --objdump (Join-Path $env:MSYS2_LOCATION 'mingw32/bin/objdump.exe')
           $profile = Join-Path $env:RUNNER_TEMP 'retrocycles-profile'
           New-Item -ItemType Directory -Force (Join-Path $profile 'var') | Out-Null
           @('FIRST_USE 0', 'LANGUAGE_FIRST American\ English', 'LANGUAGE_SECOND American\ English') |

@@ -28,6 +28,16 @@ impl Coord {
     }
 
     #[inline]
+    pub fn min(self, other: Self) -> Self {
+        Self::new(self.x.min(other.x), self.y.min(other.y))
+    }
+
+    #[inline]
+    pub fn max(self, other: Self) -> Self {
+        Self::new(self.x.max(other.x), self.y.max(other.y))
+    }
+
+    #[inline]
     pub fn norm_squared(self) -> f32 {
         self.x * self.x + self.y * self.y
     }

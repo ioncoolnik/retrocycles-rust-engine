@@ -5,10 +5,75 @@ index 0000000..ff9f033
 +++ b/src/engine/arena_engine_bridge.h
 @@ -0,0 +1,3 @@
 +/* Arena Engine bridge declarations are maintained in the Rust repository. */
-+#include "../../../integration/include/arena_engine_bridge.h"
++#include "../../integration/include/arena_engine_bridge.h"
 +
+diff --git a/src/engine/eGrid.cpp b/src/engine/eGrid.cpp
+index 39efc332..18fe1202 100644
+--- a/src/engine/eGrid.cpp
++++ b/src/engine/eGrid.cpp
+@@ -32,6 +32,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "eGrid.h"
+ #include "eTess2.h"
+ 
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++#include "arena_engine_bridge.h"
++#include <type_traits>
++static_assert(std::is_same<REAL, float>::value, "Arena Engine coordinates use float");
++#endif
++
+ #include "rTexture.h"
+ #include "tEventQueue.h"
+ #include "eTimer.h"
+@@ -2275,6 +2281,14 @@ eHalfEdge::eHalfEdge(ePoint *a, ePoint *b, eWall *w)
+ // does not allways lie within the two edges
+ eCoord eHalfEdge::IntersectWithCareless(const eHalfEdge *e2) const
+ {
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++    ArenaCoord hit;
++    arena_unchecked_half_edge_intersection(
++        {Point()->x, Point()->y}, {other->Point()->x, other->Point()->y},
++        {e2->Point()->x, e2->Point()->y}, {e2->other->Point()->x, e2->other->Point()->y},
++        &hit);
++    return eCoord(hit.x, hit.y);
++#else
+     eCoord vec  = *other->Point()     -     *Point();
+     eCoord e2vec= *e2->other->Point() - *e2->Point();
+     eCoord e2_t = *Point()     - *e2->Point();
+@@ -2295,12 +2309,24 @@ eCoord eHalfEdge::IntersectWithCareless(const eHalfEdge *e2) const
+             m1=m2=1;
+         return ((*Point() + *other->Point())*m2 + (*e2->Point() + *e2->other->Point())*m1)*(.5/(m1+m2));
+     }
++#endif
+ }
+ 
+ // the same, but with checks: if the two edges don't intersect,
+ // NULL is returned.
+ ePoint * eHalfEdge::IntersectWith(const eHalfEdge *e2) const
+ {
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++    ArenaCoord hit;
++    if (arena_checked_half_edge_intersection(
++        {Point()->x, Point()->y}, {other->Point()->x, other->Point()->y},
++        {e2->Point()->x, e2->Point()->y}, {e2->other->Point()->x, e2->other->Point()->y},
++        &hit))
++    {
++        return tNEW(ePoint) (eCoord(hit.x, hit.y));
++    }
++    return NULL;
++#else
+     eCoord vec  = *other->Point()     -     *Point();
+     eCoord e2vec= *e2->other->Point() - *e2->Point();
+     eCoord e2_t = *Point()     - *e2->Point();
+@@ -2319,6 +2345,7 @@ ePoint * eHalfEdge::IntersectWith(const eHalfEdge *e2) const
+ 
+     return tNEW(ePoint) (ret);
+ 
++#endif
+ }
+ 
+ // inserts an eEdge into the grid
 diff --git a/src/engine/ePath.cpp b/src/engine/ePath.cpp
-index 4f094d9..38bd7a8 100644
+index 4f094d97..38bd7a84 100644
 --- a/src/engine/ePath.cpp
 +++ b/src/engine/ePath.cpp
 @@ -34,7 +34,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -84,68 +149,864 @@ index 4f094d9..38bd7a8 100644
  }
  
  
-diff --git a/src/engine/eGrid.cpp b/src/engine/eGrid.cpp
-index 39efc33..18fe120 100644
---- a/src/engine/eGrid.cpp
-+++ b/src/engine/eGrid.cpp
-@@ -32,6 +32,12 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
- #include "eGrid.h"
- #include "eTess2.h"
+diff --git a/src/render/rSysdep.cpp b/src/render/rSysdep.cpp
+index b0ac1979..de6cbbef 100644
+--- a/src/render/rSysdep.cpp
++++ b/src/render/rSysdep.cpp
+@@ -43,6 +43,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "tCommandLine.h"
+ #include "tConfiguration.h"
+ #include "tRecorder.h"
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++#include "arena_observation.h"
++#endif
+ 
+ #ifndef DEDICATED
+ #include "SDL_thread.h"
+@@ -660,7 +663,15 @@ void rSysDep::SwapGL(){
+ 
+ #if defined(SDL_OPENGL)
+     if (lastSuccess.useSDL)
++    {
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        if (arena_capture_enabled()) arena_capture_swap_begin();
++#endif
+         SDL_GL_SwapBuffers();
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        if (arena_capture_enabled()) arena_capture_swap_end();
++#endif
++    }
+     //#elif defined(HAVE_FXMESA)
+     //fxMesaSwapBuffers();
+ #endif
+@@ -668,7 +679,13 @@ void rSysDep::SwapGL(){
+ #ifdef DIRTY
+     if (!lastSuccess.useSDL){
+ #if defined(WIN32)
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        if (arena_capture_enabled()) arena_capture_swap_begin();
++#endif
+         SwapBuffers( hDC );
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        if (arena_capture_enabled()) arena_capture_swap_end();
++#endif
+ #elif defined(unix) || defined(__unix__)
+         glXSwapBuffers(dpy,win);
+ #endif
+diff --git a/src/tron/gAIBase.cpp b/src/tron/gAIBase.cpp
+index c2ff71a6..376c7508 100644
+--- a/src/tron/gAIBase.cpp
++++ b/src/tron/gAIBase.cpp
+@@ -42,6 +42,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "tReferenceHolder.h"
+ #include "tRandom.h"
+ #include "tRecorder.h"
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++#include "arena_observation.h"
++#endif
+ #include <stdlib.h>
+ #include <cstdlib>
+ #include <memory>
+@@ -2930,7 +2933,14 @@ void gAIPlayer::ActOnData( ThinkDataBase & data )
+ 
+     // execute turn
+     if ( data.turn )
++    {
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        // Capture the native AI request context; the executed turn is recorded
++        // only if gCycleMovement::DoTurn applies it, possibly after a delay.
++        TransitionActionSourceGuard guard(2); // native_bot
++#endif
+         Object()->Turn( data.turn );
++    }
+ }
+ 
+ const REAL relax=25;
+diff --git a/src/tron/gCycle.cpp b/src/tron/gCycle.cpp
+index fea9ad9a..5c896681 100644
+--- a/src/tron/gCycle.cpp
++++ b/src/tron/gCycle.cpp
+@@ -34,6 +34,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "eTimer.h"
+ #include "tInitExit.h"
+ #include "tRecorder.h"
++
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++#include "arena_observation.h"
++#endif
+ #include "rScreen.h"
+ #include "rFont.h"
+ #include "gSensor.h"
+@@ -644,8 +648,10 @@ class Sensor: public gSensor
+ #ifdef RLBOT
+         // hack chatbot for crazy turning
+         {
++            sg_SetTransitionActionSource(2); // native_bot
+             if (!owner_->Alive() || !owner_->Vulnerable() )
+             {
++                sg_ClearTransitionActionSource();
+                 return;
+             }
+             if( fabs( rlLastTime - currentTime) > 1 )
+@@ -673,10 +679,15 @@ class Sensor: public gSensor
+                     rlDir = 1;
+                 }
+             }
++            sg_ClearTransitionActionSource();
+             rlLastTime = currentTime;
+             return;
+         }
+ #endif
++        {
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++            TransitionActionSourceGuard guard(2); // native_bot
++#endif
+ 
+         // is it already time for activation?
+         if ( currentTime < nextChatAI_ )
+@@ -1100,6 +1111,7 @@ class Sensor: public gSensor
+ 
+         nextChatAI_ = currentTime + minTime;
+         timeOnChatAI_ += minTime;
++        }
+     }
+ 
+     REAL nextChatAI_;        //!< the next time the chat AI can be active
+@@ -2732,7 +2744,7 @@ bool gCycle::Timestep(REAL currentTime){
+             }
+             catch ( gCycleDeath const & death )
+             {
+-                KillAt( death.pos_ );
++                KillAt( death.pos_, death.nativeEventId_ );
+                 return false;
+             }
+         }
+@@ -2748,7 +2760,7 @@ bool gCycle::Timestep(REAL currentTime){
+         }
+         catch ( gCycleDeath const & death )
+         {
+-            KillAt( death.pos_ );
++            KillAt( death.pos_, death.nativeEventId_ );
+             return false;
+         }
+     }
+@@ -2761,7 +2773,7 @@ bool gCycle::Timestep(REAL currentTime){
+     }
+     catch ( gCycleDeath const & death )
+     {
+-        KillAt( death.pos_ );
++        KillAt( death.pos_, death.nativeEventId_ );
+         return false;
+     }
+ 
+@@ -3015,7 +3027,7 @@ bool gCycle::TimestepCore(REAL currentTime, bool calculateAcceleration ){
+             }
+             catch ( gCycleDeath const & death )
+             {
+-                KillAt( death.pos_ );
++                KillAt( death.pos_, death.nativeEventId_ );
+ 
+                 // death exceptions are precise; we can safely take over the position from it
+                 oldPos = death.pos_;
+@@ -3237,7 +3249,7 @@ static eLadderLogWriter sg_deathFragWriter("DEATH_FRAG", true);
+ static eLadderLogWriter sg_deathSuicideWriter("DEATH_SUICIDE", true);
+ static eLadderLogWriter sg_deathTeamkillWriter("DEATH_TEAMKILL", true);
+ 
+-void gCycle::KillAt( const eCoord& deathPos){
++void gCycle::KillAt( const eCoord& deathPos, uint64_t nativeEventId){
+     // don't kill invulnerable cycles
+     if ( !Vulnerable() )
+     {
+@@ -3339,6 +3351,10 @@ void gCycle::KillAt( const eCoord& deathPos){
+     this->pos = deathPos;
+ 
+     Kill();
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++    if (!Alive() && nativeEventId)
++        arena_capture_record_native_death(Player() ? static_cast<uint32_t>(Player()->ID()) : 0, nativeEventId);
++#endif
+ }
+ 
+ class gJustChecking
+@@ -3604,7 +3620,12 @@ void gCycle::PassEdge(const eWall *ww,REAL time,REAL a,int){
+                         otherPlayer->enemyInfluence.AddWall( currentWall->Wall(), lastTime, 0, otherPlayer );
+                     otherPlayer->distance = wallDist;
+                     otherPlayer->DropWall();
+-                    otherPlayer->KillAt( collPos );
++                    uint64_t nativeEventId = 0;
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++                    nativeEventId = arena_capture_record_native_collision(
++                        otherPlayer->Player() ? static_cast<uint32_t>(otherPlayer->Player()->ID()) : 0);
++#endif
++                    otherPlayer->KillAt( collPos, nativeEventId );
+ 
+                     // get rid of future walls
+                     sg_KillFutureWalls( otherPlayer );
+@@ -3614,7 +3635,35 @@ void gCycle::PassEdge(const eWall *ww,REAL time,REAL a,int){
+         else // sad but true
+         {
+             // this cycle has to die here unless it has rubber left or is invulnerable (checked on catching the exception, and besides, this code path isn't called for invulnerable cycles)
+-            throw gCycleDeath( collPos );
++            uint64_t nativeEventId = 0;
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++            // Capture collision outcome at the definitive collision detection point.
++            if (g_outcome_recorder) {
++                OutcomeEvent rec = {};
++                rec.schema_version = 1;
++                rec.record_size = static_cast<uint32_t>(sizeof(OutcomeEvent));
++                rec.episode_id = 0;
++                rec.round_number = 0;
++                rec.capture_tick = 0;
++                rec.player_id = Player() ? static_cast<uint32_t>(Player()->ID()) : 0;
++                rec.event_type = 0; // Collision
++                rec.event_source = 1; // ObservedDeathCall
++                rec.opponent_id = 0;
++                rec.opponent_team_id = 0;
++                rec.killer_team_id = 0;
++                rec.death_position_x = collPos.x;
++                rec.death_position_y = collPos.y;
++                rec.wall_type = 3; // Enemy
++                rec.validity_flags = 1; // position_valid
++                rec.reserved1 = 0;
++                rec.reserved2[0] = 0;
++                rec.reserved2[1] = 0;
++                rec.reserved3 = 0;
++                rec.reserved4 = 0;
++                nativeEventId = arena_capture_record_outcome_identity(&rec);
++            }
++#endif
++            throw gCycleDeath( collPos, nativeEventId );
+ 
+             //			REAL dist = w->Pos( a );
+             //			const_cast<gPlayerWall*>(w)->BlowHole( dist - explosionRadius, dist + explosionRadius );
+@@ -3624,7 +3673,35 @@ void gCycle::PassEdge(const eWall *ww,REAL time,REAL a,int){
+     {
+         if (bool(player) && sn_GetNetState()!=nCLIENT && Alive() )
+         {
+-            throw gCycleDeath( collPos );
++            uint64_t nativeEventId = 0;
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++            // Capture collision outcome at the definitive collision detection point.
++            if (g_outcome_recorder) {
++                OutcomeEvent rec = {};
++                rec.schema_version = 1;
++                rec.record_size = static_cast<uint32_t>(sizeof(OutcomeEvent));
++                rec.episode_id = 0;
++                rec.round_number = 0;
++                rec.capture_tick = 0;
++                rec.player_id = Player() ? static_cast<uint32_t>(Player()->ID()) : 0;
++                rec.event_type = 0; // Collision
++                rec.event_source = 1; // ObservedDeathCall
++                rec.opponent_id = 0;
++                rec.opponent_team_id = 0;
++                rec.killer_team_id = 0;
++                rec.death_position_x = collPos.x;
++                rec.death_position_y = collPos.y;
++                rec.wall_type = 3; // Enemy
++                rec.validity_flags = 1; // position_valid
++                rec.reserved1 = 0;
++                rec.reserved2[0] = 0;
++                rec.reserved2[1] = 0;
++                rec.reserved3 = 0;
++                rec.reserved4 = 0;
++                nativeEventId = arena_capture_record_outcome_identity(&rec);
++            }
++#endif
++            throw gCycleDeath( collPos, nativeEventId );
+         }
+ 
+     }
+@@ -3725,6 +3802,12 @@ bool gCycle::DoTurn(int d)
+     if (d >  1) d =  1;
+     if (d < -1) d = -1;
  
 +#ifdef HAVE_ARENA_ENGINE_BRIDGE
-+#include "arena_engine_bridge.h"
-+#include <type_traits>
-+static_assert(std::is_same<REAL, float>::value, "Arena Engine coordinates use float");
++    TransitionActionSourceGuard guard(sg_GetTransitionActionSource(),
++                                     sg_GetTransitionObservationGeneration(),
++                                     sg_GetTransitionObservationTick());
 +#endif
 +
- #include "rTexture.h"
- #include "tEventQueue.h"
- #include "eTimer.h"
-@@ -2275,6 +2281,14 @@ eHalfEdge::eHalfEdge(ePoint *a, ePoint *b, eWall *w)
- // does not allways lie within the two edges
- eCoord eHalfEdge::IntersectWithCareless(const eHalfEdge *e2) const
- {
-+#ifdef HAVE_ARENA_ENGINE_BRIDGE
-+    ArenaCoord hit;
-+    arena_unchecked_half_edge_intersection(
-+        {Point()->x, Point()->y}, {other->Point()->x, other->Point()->y},
-+        {e2->Point()->x, e2->Point()->y}, {e2->other->Point()->x, e2->other->Point()->y},
-+        &hit);
-+    return eCoord(hit.x, hit.y);
-+#else
-     eCoord vec  = *other->Point()     -     *Point();
-     eCoord e2vec= *e2->other->Point() - *e2->Point();
-     eCoord e2_t = *Point()     - *e2->Point();
-@@ -2295,12 +2309,24 @@ eCoord eHalfEdge::IntersectWithCareless(const eHalfEdge *e2) const
-             m1=m2=1;
-         return ((*Point() + *other->Point())*m2 + (*e2->Point() + *e2->other->Point())*m1)*(.5/(m1+m2));
-     }
-+#endif
- }
+     if (Alive()){
+         if ( turning )
+             turning->Reset();
+diff --git a/src/tron/gCycle.h b/src/tron/gCycle.h
+index 4ded391c..0a034b91 100644
+--- a/src/tron/gCycle.h
++++ b/src/tron/gCycle.h
+@@ -251,7 +251,7 @@ protected:
+     // virtual REAL            DoGetDistanceSinceLastTurn  (                               ) const     ;   //!< returns the distance since the last turn
+ public:
+     virtual void Die ( REAL time )  ;  //!< dies at the specified time
+-    void KillAt( const eCoord& pos );  //!< kill this cycle at the given position and take care of scoring
++    void KillAt( const eCoord& pos, uint64_t nativeEventId = 0 );  //!< kill this cycle at the given position and take care of scoring
  
- // the same, but with checks: if the two edges don't intersect,
- // NULL is returned.
- ePoint * eHalfEdge::IntersectWith(const eHalfEdge *e2) const
- {
+     int WindingNumber() const {return windingNumber_;}
+ 
+diff --git a/src/tron/gCycleMovement.cpp b/src/tron/gCycleMovement.cpp
+index c1cd0e75..74ba0f12 100644
+--- a/src/tron/gCycleMovement.cpp
++++ b/src/tron/gCycleMovement.cpp
+@@ -53,6 +53,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ #include "tRecorder.h"
+ 
 +#ifdef HAVE_ARENA_ENGINE_BRIDGE
-+    ArenaCoord hit;
-+    if (arena_checked_half_edge_intersection(
-+        {Point()->x, Point()->y}, {other->Point()->x, other->Point()->y},
-+        {e2->Point()->x, e2->Point()->y}, {e2->other->Point()->x, e2->other->Point()->y},
-+        &hit))
-+    {
-+        return tNEW(ePoint) (eCoord(hit.x, hit.y));
-+    }
++#include "arena_observation.h"
++#endif
++
+ // #define DEBUG_RUBBER
+ 
+ #ifdef DEBUG_RUBBER
+@@ -77,6 +81,78 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ static int sg_cycleDebugPrintLevel = 0;
+ #endif
+ 
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++/* Call-context action source attribution. Set at each entry point before
++ * calling gCycle::Act or gCycle::DoTurn, restored on scope exit.
++ * 0=unavailable, 1=human, 2=native_bot, 3=policy, 255=unknown. */
++static uint8_t sg_transition_action_source = 255;
++static uint64_t sg_transition_observation_generation = 0;
++static uint64_t sg_transition_observation_tick = 0;
++
++// This sidecar must not be a member of gCycleMovement: ordinary game objects
++// and bridge objects are compiled with different preprocessor definitions.
++// Exhaustion only loses diagnostic attribution; it cannot change pendingTurns.
++struct PendingTurnEvidence {
++    uint8_t source;
++    uint64_t generation;
++    uint64_t observation_tick;
++};
++struct PendingTurnEvidenceSlot {
++    const gCycleMovement *owner;
++    std::deque<PendingTurnEvidence> entries;
++    PendingTurnEvidenceSlot() : owner(NULL) {}
++};
++static PendingTurnEvidenceSlot sg_pending_turn_evidence[64];
++static PendingTurnEvidenceSlot *sg_FindTurnEvidence(const gCycleMovement *owner, bool create) {
++    for (size_t i = 0; i < 64; ++i)
++        if (sg_pending_turn_evidence[i].owner == owner)
++            return &sg_pending_turn_evidence[i];
++    if (create)
++        for (size_t i = 0; i < 64; ++i)
++            if (!sg_pending_turn_evidence[i].owner) {
++                sg_pending_turn_evidence[i].owner = owner;
++                return &sg_pending_turn_evidence[i];
++            }
 +    return NULL;
-+#else
-     eCoord vec  = *other->Point()     -     *Point();
-     eCoord e2vec= *e2->other->Point() - *e2->Point();
-     eCoord e2_t = *Point()     - *e2->Point();
-@@ -2319,6 +2345,7 @@ ePoint * eHalfEdge::IntersectWith(const eHalfEdge *e2) const
- 
-     return tNEW(ePoint) (ret);
- 
++}
++static void sg_ForgetTurnEvidence(const gCycleMovement *owner) {
++    PendingTurnEvidenceSlot *slot = sg_FindTurnEvidence(owner, false);
++    if (slot) {
++        slot->entries.clear();
++        slot->owner = NULL;
++    }
++}
++
++/* Set the current action source for the DoTurn capture hook. */
++void sg_SetTransitionActionSource(uint8_t source) {
++    sg_transition_action_source = source;
++}
++
++/* Get the current action source for the DoTurn capture hook. */
++uint8_t sg_GetTransitionActionSource() {
++    return sg_transition_action_source;
++}
++
++void sg_SetTransitionObservationIdentity(uint64_t generation, uint64_t tick) {
++    sg_transition_observation_generation = generation;
++    sg_transition_observation_tick = tick;
++}
++
++uint64_t sg_GetTransitionObservationGeneration() {
++    return sg_transition_observation_generation;
++}
++
++uint64_t sg_GetTransitionObservationTick() {
++    return sg_transition_observation_tick;
++}
++
++/* Clear the action source after Act or DoTurn returns. */
++void sg_ClearTransitionActionSource() {
++    sg_transition_action_source = 255;
++}
++
 +#endif
++
+ // get rubber values in effect
+ void sg_RubberValues( ePlayerNetID const * player, REAL speed, REAL & max, REAL & effectiveness );
+ 
+@@ -2632,8 +2708,24 @@ bool gCycleMovement::Timestep( REAL currentTime )
+                 TimestepCore( nextTurn );
+ 
+             //con << "Executing delayed turn at time " << lastTime << "\n";
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++            PendingTurnEvidenceSlot *slot = sg_FindTurnEvidence(this, true);
++            if (slot && pendingTurns.size() > 64) slot->entries.clear();
++            else if (slot && slot->entries.size() != pendingTurns.size()) {
++                slot->entries.clear();
++                slot->entries.resize(pendingTurns.size(), {255, 0, 0});
++            }
++            const PendingTurnEvidence evidence = slot && !slot->entries.empty()
++                ? slot->entries.front() : PendingTurnEvidence{255, 0, 0};
++            TransitionActionSourceGuard evidence_guard(evidence.source,
++                                                       evidence.generation,
++                                                       evidence.observation_tick);
++#endif
+             Turn(pendingTurns.front());
+             pendingTurns.pop_front();
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++            if (slot && !slot->entries.empty()) slot->entries.pop_front();
++#endif
+         }
+     }
+ 
+@@ -2741,6 +2833,9 @@ gCycleMovement::gCycleMovement( nMessage & message )
+ 
+ gCycleMovement::~gCycleMovement( void )
+ {
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++    sg_ForgetTurnEvidence(this);
++#endif
+     lastDestination = NULL;
+     currentDestination = NULL;
+ 
+@@ -3545,21 +3640,112 @@ bool gCycleMovement::DoTurn( int dir )
+             con << Player()->GetName() << " turned " << pos << "," << dirDrive << " " << tSysTimeFloat() << "\n";
+ #endif
+ 
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        // Session-scoped sidecar identity at the definitive native application point.
++        const uint64_t nativeActionId = arena_capture_record_native_action(
++            Player() ? static_cast<uint32_t>(Player()->ID()) : 0, dir,
++            sg_transition_observation_generation == arena_capture_current_generation()
++                ? sg_transition_observation_generation : 0,
++            sg_transition_observation_generation == arena_capture_current_generation()
++                ? sg_transition_observation_tick : 0);
++        (void)nativeActionId; // IDs are persisted in ARNEVT01; legacy bytes remain unchanged.
++        // Capture the successfully applied turn at the definitive application point.
++        if (g_transition_recorder) {
++            TransitionRecord rec = {};
++            rec.schema_version = 1;
++            rec.record_size = static_cast<uint32_t>(sizeof(TransitionRecord));
++            // session_id is bound by the Rust side from CaptureStart; leave zero here.
++            rec.episode_id = 0;
++            rec.round_number = 0;
++            rec.capture_tick = 0;
++            rec.player_id = Player() ? static_cast<uint32_t>(Player()->ID()) : 0;
++            rec.action_source = sg_transition_action_source;
++            rec.executed_turn = dir;
++            rec.proposed_turn = INT32_MIN;
++            rec.legal_turns = 0;
++            rec.pre_action_tick =
++                sg_transition_observation_generation == arena_capture_current_generation()
++                    ? sg_transition_observation_tick : 0;
++            rec.post_action_tick = 0;
++            rec.pre_obs_digest = 0;
++            rec.post_obs_digest = 0;
++            rec.collision = 2;
++            rec.elimination = 2;
++            rec.round_complete = 2;
++            rec.round_outcome = 255;
++            rec.terminal = 2;
++            rec.truncated = 1;
++            rec.padding[0] = 0;
++            rec.padding[1] = 0;
++            rec.reserved = 0;
++            arena_capture_record_transition(&rec);
++        }
++        if (g_transition_link_recorder) {
++            TransitionLinkRecord rec = {};
++            rec.schema_version = 1;
++            rec.record_size = static_cast<uint32_t>(sizeof(TransitionLinkRecord));
++            memcpy(rec.session_id, arena_transition_link_session_id(), 16);
++            rec.episode_id = arena_capture_current_generation();
++            rec.round_number = static_cast<uint32_t>(arena_capture_current_generation());
++            rec.capture_tick = arena_capture_current_tick();
++            rec.player_id = Player() ? static_cast<uint32_t>(Player()->ID()) : 0;
++            rec.executed_turn = dir;
++            rec.pre_action_tick =
++                sg_transition_observation_generation == arena_capture_current_generation()
++                    ? sg_transition_observation_tick : 0;
++            rec.post_action_tick = 0;
++            rec.pre_obs_digest = 0;
++            rec.post_obs_digest = 0;
++            rec.outcome_digest = 0;
++            rec.terminal = 2;  // Unknown
++            rec.truncated = 1;
++            rec.verified = 0;
++            rec.has_outcome = 0;
++            arena_transition_link_push(g_transition_link_recorder, &rec);
++        }
++#endif
++
+         return true;
+     }
+     else {
+         int maxPendingTurns=sg_cycleTurnMemory;
+         int size = pendingTurns.size();
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        PendingTurnEvidenceSlot *slot = sg_FindTurnEvidence(this, true);
++        if (slot && pendingTurns.size() > 64) slot->entries.clear();
++        else if (slot && slot->entries.size() != pendingTurns.size()) {
++            slot->entries.clear();
++            slot->entries.resize(pendingTurns.size(), {255, 0, 0});
++        }
++        const PendingTurnEvidence evidence = {
++            sg_transition_action_source,
++            sg_transition_observation_generation,
++            sg_transition_observation_generation == arena_capture_current_generation()
++                ? sg_transition_observation_tick : 0
++        };
++#endif
+         // std::cerr << "size of " << &pendingTurns << ": " << size << std::endl;
+-        if (size <= maxPendingTurns)
++        if (size <= maxPendingTurns) {
+             pendingTurns.push_back(dir);
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++            if (slot && slot->entries.size() < 64 && pendingTurns.size() <= 64)
++                slot->entries.push_back(evidence);
++#endif
++        }
+         else {
+             if(pendingTurns.empty()) return false; //just to be sure
+             if(pendingTurns.back() != dir) {
+                 pendingTurns.pop_back(); //opposite turns cancel so the cycle still moves into the expected direction
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++                if (slot && !slot->entries.empty()) slot->entries.pop_back();
++#endif
+             }
+             else {
+                 pendingTurns.push_back(dir); //add it anyways...
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++                if (slot && slot->entries.size() < 64 && pendingTurns.size() <= 64)
++                    slot->entries.push_back(evidence);
++#endif
+             }
+         }
+     }
+@@ -3598,6 +3784,47 @@ void gCycleMovement::Die( REAL time )
+     {
+         alive_ = -1;
+         deathTime = time;
++
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        // Capture elimination outcome at the definitive death application point.
++        if (g_outcome_recorder) {
++            OutcomeEvent rec = {};
++            rec.schema_version = 1;
++            rec.record_size = static_cast<uint32_t>(sizeof(OutcomeEvent));
++            rec.episode_id = 0;
++            rec.round_number = 0;
++            rec.capture_tick = 0;
++            rec.player_id = Player() ? static_cast<uint32_t>(Player()->ID()) : 0;
++            rec.event_type = 1; // Elimination
++            rec.event_source = 1; // ObservedDeathCall
++
++            // Killer attribution from enemyInfluence.GetEnemy()
++            ePlayerNetID const * constHunter = enemyInfluence.GetEnemy();
++            ePlayerNetID * hunter = Player();
++            if ( constHunter && constHunter->Object() )
++                hunter = constHunter->Object()->Player();
++            if ( LastTime() - enemyInfluence.GetTime() > sg_suicideTimeout )
++                hunter = NULL;
++            if ( hunter )
++            {
++                rec.opponent_id = static_cast<uint32_t>(hunter->ID());
++                if ( hunter->CurrentTeam() )
++                    rec.killer_team_id = static_cast<uint32_t>(hunter->CurrentTeam()->TeamID());
++                rec.opponent_team_id = rec.killer_team_id;
++            }
++
++            rec.death_position_x = pos.x;
++            rec.death_position_y = pos.y;
++            rec.wall_type = 5; // Unknown
++            rec.validity_flags = 0;
++            rec.reserved1 = 0;
++            rec.reserved2[0] = 0;
++            rec.reserved2[1] = 0;
++            rec.reserved3 = 0;
++            rec.reserved4 = 0;
++            arena_capture_record_outcome(&rec);
++        }
++#endif
+     }
+ 
+     // or complete death if you died only recently
+@@ -4001,7 +4228,35 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration
+                 rubberneeded >= rubberAvailable &&
+                 space * 1.25 < (currentDestination->gameTime - lastTime) * verletSpeed_)
+             {
+-                throw gCycleDeath(pos + dirDrive * space);
++                uint64_t nativeEventId = 0;
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++                // Capture collision outcome at the definitive collision detection point.
++                if (g_outcome_recorder) {
++                    OutcomeEvent rec = {};
++                    rec.schema_version = 1;
++                    rec.record_size = static_cast<uint32_t>(sizeof(OutcomeEvent));
++                    rec.episode_id = 0;
++                    rec.round_number = 0;
++                    rec.capture_tick = 0;
++                    rec.player_id = Player() ? static_cast<uint32_t>(Player()->ID()) : 0;
++                    rec.event_type = 0; // Collision
++                    rec.event_source = 1; // ObservedDeathCall
++                    rec.opponent_id = 0;
++                    rec.opponent_team_id = 0;
++                    rec.killer_team_id = 0;
++                    rec.death_position_x = (pos + dirDrive * space).x;
++                    rec.death_position_y = (pos + dirDrive * space).y;
++                    rec.wall_type = 3; // Enemy (wall collision)
++                    rec.validity_flags = 1; // position_valid
++                    rec.reserved1 = 0;
++                    rec.reserved2[0] = 0;
++                    rec.reserved2[1] = 0;
++                    rec.reserved3 = 0;
++                    rec.reserved4 = 0;
++                    nativeEventId = arena_capture_record_outcome_identity(&rec);
++                }
++#endif
++                throw gCycleDeath(pos + dirDrive * space, nativeEventId);
+             }
+ 
+             //{
+@@ -4162,7 +4417,35 @@ bool gCycleMovement::TimestepCore( REAL currentTime, bool calculateAcceleration
+     {
+         if ( sn_GetNetState() != nCLIENT )
+         {
+-            throw gCycleDeath( pos );
++            uint64_t nativeEventId = 0;
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++            // Capture collision outcome when rubber is exhausted.
++            if (g_outcome_recorder) {
++                OutcomeEvent rec = {};
++                rec.schema_version = 1;
++                rec.record_size = static_cast<uint32_t>(sizeof(OutcomeEvent));
++                rec.episode_id = 0;
++                rec.round_number = 0;
++                rec.capture_tick = 0;
++                rec.player_id = Player() ? static_cast<uint32_t>(Player()->ID()) : 0;
++                rec.event_type = 0; // Collision
++                rec.event_source = 1; // ObservedDeathCall
++                rec.opponent_id = 0;
++                rec.opponent_team_id = 0;
++                rec.killer_team_id = 0;
++                rec.death_position_x = pos.x;
++                rec.death_position_y = pos.y;
++                rec.wall_type = 5; // Unknown
++                rec.validity_flags = 1; // position_valid
++                rec.reserved1 = 0;
++                rec.reserved2[0] = 0;
++                rec.reserved2[1] = 0;
++                rec.reserved3 = 0;
++                rec.reserved4 = 0;
++                nativeEventId = arena_capture_record_outcome_identity(&rec);
++            }
++#endif
++            throw gCycleDeath( pos, nativeEventId );
+         }
+         else
+         {
+diff --git a/src/tron/gCycleMovement.h b/src/tron/gCycleMovement.h
+index c703a957..fda2f905 100644
+--- a/src/tron/gCycleMovement.h
++++ b/src/tron/gCycleMovement.h
+@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ 
+ #include "eNetGameObject.h"
+ #include <deque>
++#include <stdint.h>
+ 
+ class gCycle;
+ class gDestination;
+@@ -287,11 +288,15 @@ private:
+ class gCycleDeath: public eDeath
+ {
+ public:
+-    gCycleDeath( eCoord const & pos )
++    gCycleDeath( eCoord const & pos, uint64_t nativeEventId = 0 )
+             : pos_(pos)
++            , nativeEventId_(nativeEventId)
+     {}
+ 
+     eCoord pos_;
++    // Immutable capture callback token. Zero means unavailable; it is not a
++    // gameplay identity and is never serialized into legacy record formats.
++    uint64_t nativeEventId_;
+ };
+ 
+ //! Exception thrown to indicate simulation should be held for a while
+diff --git a/src/tron/gGame.cpp b/src/tron/gGame.cpp
+index af3ac9ab..007976dc 100644
+--- a/src/tron/gGame.cpp
++++ b/src/tron/gGame.cpp
+@@ -68,6 +68,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "gWinZone.h"
+ #include "eVoter.h"
+ #include "tRecorder.h"
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++#include "arena_observation.h"
++#endif
+ #include "rScreen.h"
+ 
+ #include "gParser.h"
+@@ -1461,6 +1464,10 @@ static tSettingItem< int > sg_spawnPointGroupSizeConf( "SPAWN_POINT_GROUP_SIZE",
+ 
+ void init_game_objects(eGrid *grid){
+     eSoundLocker soundLocker;
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++    if (sn_GetNetState() == nSTANDALONE && !tRecorder::IsRunning() && arena_capture_enabled())
++        arena_capture_round();
++#endif
+ 
+     /*
+       static REAL r[MAX_PLAYERS]={1,.2,.2,1};
+@@ -1749,6 +1756,11 @@ void s_Timestep(eGrid *grid, REAL time,bool cam){
+ #endif
+     eGameObject::s_Timestep(grid, time, minstep );
+ 
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++    if (sn_GetNetState() == nSTANDALONE && !tRecorder::IsRunning() && arena_capture_enabled())
++        arena_capture_step(*grid, time, static_cast<uint32_t>(sg_currentSettings->gameType));
++#endif
++
+     if (cam)
+         eCamera::s_Timestep(grid, time);
+ 
+@@ -1870,10 +1882,16 @@ static void cp(){
+ static eLadderLogWriter sg_gameEndWriter("GAME_END", true);
+ 
+ static void own_game( nNetState enter_state ){
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++    if (arena_capture_enabled()) arena_capture_begin();
++#endif
+     tNEW(gGame);
+     se_MakeGameTimer();
+     max_player_speed = 0.0;
+     sg_EnterGame( enter_state );
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++    if (arena_capture_enabled()) arena_capture_finish();
++#endif
+ 
+     // write scores one last time
+     ePlayerNetID::LogScoreDifferences();
+@@ -3947,6 +3965,52 @@ void gGame::Analysis(REAL time){
+                     }
+                 }
+                 check_hs();
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++                // Capture round outcome events for each player.
++                if (g_outcome_recorder) {
++                    for (int i = eTeam::teams.Len()-1; i >= 0; i--) {
++                        eTeam *t = eTeam::teams(i);
++                        for (int j = t->NumPlayers()-1; j >= 0; --j) {
++                            ePlayerNetID* p = t->Player(j);
++                            gCycle *g = dynamic_cast<gCycle *>(p->Object());
++                            if (g && g->Alive()) {
++                                OutcomeEvent rec = {};
++                                rec.schema_version = 1;
++                                rec.record_size = static_cast<uint32_t>(sizeof(OutcomeEvent));
++                                rec.episode_id = 0;
++                                rec.round_number = 0;
++                                rec.capture_tick = 0;
++                                rec.player_id = static_cast<uint32_t>(p->ID());
++                                rec.event_source = 2; // DerivedRoundEnd
++                                rec.opponent_id = 0;
++                                rec.opponent_team_id = 0;
++                                rec.killer_team_id = 0;
++                                rec.death_position_x = 0.0f;
++                                rec.death_position_y = 0.0f;
++                                rec.wall_type = 5; // Unknown
++                                rec.validity_flags = 0;
++                                rec.reserved1 = 0;
++                                rec.reserved2[0] = 0;
++                                rec.reserved2[1] = 0;
++                                rec.reserved3 = 0;
++                                rec.reserved4 = 0;
++                                if (winner > 0) {
++                                    if (t->TeamID() == winner - 1) {
++                                        rec.event_type = 2; // RoundWon
++                                    } else {
++                                        rec.event_type = 3; // RoundLost
++                                    }
++                                } else if (winner == -1) {
++                                    rec.event_type = 4; // RoundDraw
++                                } else {
++                                    rec.event_type = 5; // RoundEndedUnknown
++                                }
++                                arena_capture_record_outcome(&rec);
++                            }
++                        }
++                    }
++                }
++#endif
+                 winner = -1;
+             }
+     }
+@@ -4210,6 +4274,10 @@ bool gGame::GameLoop(bool input){
+             return false;
+         }
+         gtime=se_GameTime();
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        if (sn_GetNetState() == nSTANDALONE && !tRecorder::IsRunning() && arena_capture_enabled())
++            arena_capture_frame(gtime);
++#endif
+         time=gtime;
+ 
+         if (sn_GetNetState()==nSTANDALONE && sg_IngameMenu)
+diff --git a/src/tron/gWall.cpp b/src/tron/gWall.cpp
+index fd3d81a9..d456c949 100644
+--- a/src/tron/gWall.cpp
++++ b/src/tron/gWall.cpp
+@@ -47,6 +47,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "eTess2.h"
+ #include "nConfig.h"
+ 
++
+ #include <fstream>
+ 
+ /* **********************************************
+@@ -678,7 +679,7 @@ void sg_TopologyPoliceCheck( gCycle* cycle, eWall* oldWall, gPlayerWall* newWall
+     }
+     catch ( gCycleDeath const & death )
+     {
+-        cycle->KillAt( death.pos_ );
++        cycle->KillAt( death.pos_, death.nativeEventId_ );
+     }
  }
  
- // inserts an eEdge into the grid
+diff --git a/src/ui/uInput.cpp b/src/ui/uInput.cpp
+index a7a22d96..342ad9cb 100644
+--- a/src/ui/uInput.cpp
++++ b/src/ui/uInput.cpp
+@@ -34,6 +34,10 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #include "uMenu.h"
+ #include "tSysTime.h"
+ 
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++#include "arena_observation.h"
++#endif
++
+ bool su_mouseGrab = false;
+ 
+ static uAction* su_allActions[uMAX_ACTIONS];
+@@ -770,9 +774,19 @@ bool uBindPlayer::Delayable()
+ bool uBindPlayer::DoActivate(REAL x){
+     bool ret = false;
+     if (ePlayer==0)
++    {
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        TransitionActionSourceGuard guard(1); // human
++#endif
+         ret = GlobalAct(act,x);
++    }
+     else
++    {
++#ifdef HAVE_ARENA_ENGINE_BRIDGE
++        TransitionActionSourceGuard guard(1); // human
++#endif
+         ret = uPlayerPrototype::PlayerConfig(ePlayer-1)->Act(act,x);
++    }
+ 
+     if( ret && act && act->GetTooltip() && x > 0 )
+     {

@@ -10,12 +10,19 @@ publish = false
 crate-type = ["rlib", "staticlib"]
 
 [features]
+c01-capture-verify = []
 recording-cpu-profile = []
 spatial-allocation-profile = []
 route-tail-profile = []
 
+[[bin]]
+name = "c01-capture-verify"
+path = "src/bin/c01_capture_verify.rs"
+required-features = ["c01-capture-verify"]
+
 [dependencies]
 arena-engine = { path = "../.." }
+hmac = "=0.12.1"
 sha2 = "0.10.9"
 
 [target.'cfg(target_os = "linux")'.dependencies]

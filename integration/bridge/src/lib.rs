@@ -10,6 +10,7 @@ use arena_engine::legacy_edges::{
 };
 
 mod ai;
+pub mod capture_attestation;
 pub mod dataset;
 pub mod event_identity;
 pub mod free_space;

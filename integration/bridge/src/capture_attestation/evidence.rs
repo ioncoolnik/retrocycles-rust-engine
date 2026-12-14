@@ -1,0 +1,349 @@
+//! Launcher evidence: the receipt that owns process exit facts.
+//!
+//! `launcher-evidence-v1.json` is authored by the launcher, not the child. It
+//! carries the facts only a parent process can observe: the exit time and exit
+//! code read from a held process handle after `CHILD_FINAL` was authenticated, the
+//! executable hashes measured before and after the run, the launcher's own
+//! artifact inventory, and the key envelope.
+//!
+//! This file is evidence, not proof. It is trusted only because the launcher and
+//! host are trusted; it never authenticates itself.
+
+use crate::capture_attestation::codec::{
+    self, Fields, Json, decode_hex, expect_array, expect_i32, expect_str, expect_u32, expect_u64,
+    to_canonical,
+};
+use crate::capture_attestation::envelope::KeyEnvelope;
+use crate::capture_attestation::messages::{Artifact, Hash, SessionId, validate_artifact_path};
+use crate::capture_attestation::{LIFECYCLE, PROTOCOL_VERSION, ProtoError, ReasonCode, fail};
+
+/// File name of the evidence document inside a capture root.
+pub const EVIDENCE_TYPE: &str = "LAUNCHER_EVIDENCE";
+
+/// The only trust boundary this protocol version describes.
+pub const TRUST_BOUNDARY: &str = "local_windows_development";
+
+/// Lifecycle stages a launcher must narrate for a complete capture. The exit
+/// facts in the receipt are only meaningful after `FINAL_AUTHENTICATED`, so that
+/// stage is required rather than optional.
+pub const REQUIRED_LIFECYCLE: [&str; 6] = [
+    "IMAGE_MEASURED",
+    "START_SENT",
+    "READY_AUTHENTICATED",
+    "PROCESS_EXITED",
+    "FINAL_AUTHENTICATED",
+    "ARTIFACTS_REHASHED",
+];
+
+/// Launcher-authored evidence for one capture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Evidence {
+    pub session_id: SessionId,
+    pub challenge: Hash,
+    pub launcher_nonce: Hash,
+    pub pid: u32,
+    pub process_creation_filetime: u64,
+    pub image_path: String,
+    /// Executable hash measured before launch.
+    pub executable_sha256_pre: Hash,
+    /// Executable hash measured after exit.
+    pub executable_sha256_post: Hash,
+    /// Exit time from the held process handle. Never authored by the child.
+    pub process_exit_filetime: u64,
+    /// Exit code from the held process handle. Never authored by the child.
+    pub process_exit_code: i32,
+    pub lifecycle: Vec<String>,
+    pub artifacts: Vec<Artifact>,
+    pub key_envelope: KeyEnvelope,
+}
+
+/// Decodes `launcher-evidence-v1.json`.
+pub fn decode_evidence(bytes: &[u8]) -> Result<Evidence, ProtoError> {
+    let value = codec::parse(bytes).map_err(|error| {
+        ProtoError::new(
+            ReasonCode::EvidenceSchema,
+            format!("launcher evidence: {}", error.detail()),
+        )
+    })?;
+    let reencoded = codec::to_canonical(&value).map_err(|error| {
+        ProtoError::new(
+            ReasonCode::EvidenceSchema,
+            format!("launcher evidence: {}", error.detail()),
+        )
+    })?;
+    if reencoded.as_bytes() != bytes {
+        return fail(
+            ReasonCode::EvidenceSchema,
+            "launcher evidence is not canonical: re-encoding changed the bytes",
+        );
+    }
+    let mut fields = Fields::new(EVIDENCE_TYPE, &value)?;
+    let version = expect_u32(fields.take("version")?, "version")?;
+    if version != PROTOCOL_VERSION {
+        return fail(
+            ReasonCode::EvidenceSchema,
+            format!("launcher evidence: unsupported version {version}"),
+        );
+    }
+    let declared = expect_str(fields.take("type")?, "type")?;
+    if declared != EVIDENCE_TYPE {
+        return fail(
+            ReasonCode::EvidenceSchema,
+            format!("launcher evidence: type field reads \"{declared}\""),
+        );
+    }
+    let boundary = expect_str(fields.take("trust_boundary")?, "trust_boundary")?;
+    if boundary != TRUST_BOUNDARY {
+        return fail(
+            ReasonCode::EvidenceSchema,
+            format!(
+                "launcher evidence: unsupported trust boundary \"{boundary}\"; this verifier \
+                 models \"{TRUST_BOUNDARY}\""
+            ),
+        );
+    }
+    let evidence = Evidence {
+        session_id: take_hex(&mut fields, "session_id")?,
+        challenge: take_hex(&mut fields, "challenge")?,
+        launcher_nonce: take_hex(&mut fields, "launcher_nonce")?,
+        pid: expect_u32(fields.take("pid")?, "pid")?,
+        process_creation_filetime: expect_u64(
+            fields.take("process_creation_filetime")?,
+            "process_creation_filetime",
+        )?,
+        image_path: expect_str(fields.take("image_path")?, "image_path")?.to_string(),
+        executable_sha256_pre: take_hex(&mut fields, "executable_sha256_pre")?,
+        executable_sha256_post: take_hex(&mut fields, "executable_sha256_post")?,
+        process_exit_filetime: expect_u64(
+            fields.take("process_exit_filetime")?,
+            "process_exit_filetime",
+        )?,
+        process_exit_code: expect_i32(fields.take("process_exit_code")?, "process_exit_code")?,
+        lifecycle: decode_lifecycle(fields.take("lifecycle")?)?,
+        artifacts: decode_artifacts(fields.take("artifacts")?)?,
+        key_envelope: decode_key_envelope(fields.take("key_envelope")?)?,
+    };
+    fields.finish()?;
+    Ok(evidence)
+}
+
+fn decode_lifecycle(value: &Json) -> Result<Vec<String>, ProtoError> {
+    let items = expect_array(value, "lifecycle")?;
+    if items.is_empty() {
+        return fail(
+            ReasonCode::EvidenceSchema,
+            "launcher evidence: lifecycle is empty",
+        );
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut previous: Option<usize> = None;
+    for item in items {
+        let stage = expect_str(item, "lifecycle entry")?;
+        let index = match LIFECYCLE.iter().position(|known| *known == stage) {
+            Some(index) => index,
+            None => {
+                return fail(
+                    ReasonCode::LifecycleNarration,
+                    format!("launcher evidence: unknown lifecycle stage \"{stage}\""),
+                );
+            }
+        };
+        if let Some(previous) = previous
+            && index <= previous
+        {
+            return fail(
+                ReasonCode::LifecycleNarration,
+                format!(
+                    "launcher evidence: lifecycle stage \"{stage}\" is repeated or out of order"
+                ),
+            );
+        }
+        previous = Some(index);
+        out.push(stage.to_string());
+    }
+    Ok(out)
+}
+
+fn decode_artifacts(value: &Json) -> Result<Vec<Artifact>, ProtoError> {
+    let items = expect_array(value, "artifacts")?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let mut fields = Fields::new("evidence artifact", item)?;
+        let path = expect_str(fields.take("path")?, "artifact.path")?.to_string();
+        let size_bytes = expect_u64(fields.take("size_bytes")?, "artifact.size_bytes")?;
+        let sha256 = take_hex(&mut fields, "sha256")?;
+        fields.finish()?;
+        validate_artifact_path(&path)?;
+        out.push(Artifact {
+            path,
+            size_bytes,
+            sha256,
+        });
+    }
+    for pair in out.windows(2) {
+        if pair[0].path >= pair[1].path {
+            return fail(
+                ReasonCode::EvidenceSchema,
+                format!(
+                    "launcher evidence: artifacts must be sorted by path: \"{}\" then \"{}\"",
+                    pair[0].path, pair[1].path
+                ),
+            );
+        }
+    }
+    Ok(out)
+}
+
+fn decode_key_envelope(value: &Json) -> Result<KeyEnvelope, ProtoError> {
+    let mut fields = Fields::new("key_envelope", value)?;
+    let scheme = expect_str(fields.take("scheme")?, "key_envelope.scheme")?.to_string();
+    let blob_hex = expect_str(fields.take("blob_hex")?, "key_envelope.blob_hex")?;
+    fields.finish()?;
+    let blob = decode_hex_any(blob_hex, "key_envelope.blob_hex")?;
+    let envelope = KeyEnvelope::new(scheme, blob);
+    envelope.validate()?;
+    Ok(envelope)
+}
+
+fn decode_hex_any(text: &str, what: &str) -> Result<Vec<u8>, ProtoError> {
+    if !text.len().is_multiple_of(2) {
+        return fail(
+            ReasonCode::EvidenceSchema,
+            format!("{what}: hex has an odd number of characters"),
+        );
+    }
+    let mut out = Vec::with_capacity(text.len() / 2);
+    for pair in text.as_bytes().chunks(2) {
+        out.push((hex_value(pair[0], what)? << 4) | hex_value(pair[1], what)?);
+    }
+    Ok(out)
+}
+
+fn hex_value(byte: u8, what: &str) -> Result<u8, ProtoError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        _ => fail(
+            ReasonCode::EvidenceSchema,
+            format!("{what}: invalid lowercase hex byte 0x{byte:02x}"),
+        ),
+    }
+}
+
+fn take_hex<const N: usize>(fields: &mut Fields<'_>, key: &str) -> Result<[u8; N], ProtoError> {
+    let text = expect_str(fields.take(key)?, key)?;
+    let bytes = decode_hex(text, N, key)?;
+    let mut out = [0u8; N];
+    out.copy_from_slice(&bytes);
+    Ok(out)
+}
+
+struct Writer {
+    entries: Vec<(String, Json)>,
+}
+
+impl Writer {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    fn integer(&mut self, key: &str, value: u64) -> Result<(), ProtoError> {
+        let value = i64::try_from(value).map_err(|_| {
+            ProtoError::new(
+                ReasonCode::EvidenceSchema,
+                format!("{key}: {value} does not fit in a canonical integer"),
+            )
+        })?;
+        self.entries.push((key.to_string(), Json::Int(value)));
+        Ok(())
+    }
+
+    fn signed(&mut self, key: &str, value: i32) {
+        self.entries
+            .push((key.to_string(), Json::Int(i64::from(value))));
+    }
+
+    fn string(&mut self, key: &str, value: &str) {
+        self.entries
+            .push((key.to_string(), Json::Str(value.to_string())));
+    }
+
+    fn hex(&mut self, key: &str, bytes: &[u8]) {
+        self.string(key, &codec::encode_hex(bytes));
+    }
+
+    fn array(&mut self, key: &str, items: Vec<Json>) {
+        self.entries.push((key.to_string(), Json::Array(items)));
+    }
+
+    fn object(&mut self, key: &str, entries: Vec<(String, Json)>) {
+        self.entries.push((key.to_string(), Json::Object(entries)));
+    }
+
+    fn finish(self) -> Json {
+        Json::Object(self.entries)
+    }
+}
+
+/// Encodes evidence in canonical form, for the launcher and for fixtures.
+pub fn encode_evidence(evidence: &Evidence) -> Result<Vec<u8>, ProtoError> {
+    let mut writer = Writer::new();
+    writer.integer("version", u64::from(PROTOCOL_VERSION))?;
+    writer.string("type", EVIDENCE_TYPE);
+    writer.string("trust_boundary", TRUST_BOUNDARY);
+    writer.hex("session_id", &evidence.session_id);
+    writer.hex("challenge", &evidence.challenge);
+    writer.hex("launcher_nonce", &evidence.launcher_nonce);
+    writer.integer("pid", u64::from(evidence.pid))?;
+    writer.integer(
+        "process_creation_filetime",
+        evidence.process_creation_filetime,
+    )?;
+    writer.string("image_path", &evidence.image_path);
+    writer.hex("executable_sha256_pre", &evidence.executable_sha256_pre);
+    writer.hex("executable_sha256_post", &evidence.executable_sha256_post);
+    writer.integer("process_exit_filetime", evidence.process_exit_filetime)?;
+    writer.signed("process_exit_code", evidence.process_exit_code);
+    writer.array(
+        "lifecycle",
+        evidence
+            .lifecycle
+            .iter()
+            .map(|stage| Json::Str(stage.clone()))
+            .collect(),
+    );
+    let artifacts = evidence
+        .artifacts
+        .iter()
+        .map(|artifact| {
+            Json::Object(vec![
+                ("path".to_string(), Json::Str(artifact.path.clone())),
+                (
+                    "size_bytes".to_string(),
+                    Json::Int(artifact.size_bytes as i64),
+                ),
+                (
+                    "sha256".to_string(),
+                    Json::Str(codec::encode_hex(&artifact.sha256)),
+                ),
+            ])
+        })
+        .collect();
+    writer.array("artifacts", artifacts);
+    writer.object(
+        "key_envelope",
+        vec![
+            (
+                "scheme".to_string(),
+                Json::Str(evidence.key_envelope.scheme().to_string()),
+            ),
+            (
+                "blob_hex".to_string(),
+                Json::Str(codec::encode_hex(evidence.key_envelope.blob())),
+            ),
+        ],
+    );
+    to_canonical(&writer.finish()).map(String::into_bytes)
+}

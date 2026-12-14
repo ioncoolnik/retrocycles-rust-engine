@@ -25,7 +25,10 @@ mod job;
 mod process;
 mod random;
 
-pub use dpapi::DpapiUnprotector;
+pub use dpapi::{
+    DpapiUnprotector, LegacyDpapiUnprotector, WindowsTestKeyUnprotector, protect_receipt,
+    protect_session, unprotect_bound, unprotect_legacy,
+};
 pub use ipc::ChildPipe;
 
 use std::fs;
@@ -199,8 +202,8 @@ pub fn run(options: &LauncherOptions) -> Result<LauncherOutcome, ProtoError> {
         .collect();
     let artifacts = launcher::measure_artifacts(&capture_root, &declared)?;
 
-    let session_envelope = dpapi::protect(&material.session_key)?;
-    let receipt_envelope = dpapi::protect(&material.receipt_key)?;
+    let session_envelope = dpapi::protect_session(&material.session_key, material.session_id)?;
+    let receipt_envelope = dpapi::protect_receipt(&material.receipt_key, material.session_id)?;
     let evidence = launcher::build_receipt(ReceiptInput {
         material: &material,
         image_path,

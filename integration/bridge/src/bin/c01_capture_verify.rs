@@ -10,9 +10,7 @@ use std::process::ExitCode;
 
 use retrocycles_arena_bridge::capture_attestation::codec::decode_hex;
 use retrocycles_arena_bridge::capture_attestation::decoders::BuiltInDecoders;
-use retrocycles_arena_bridge::capture_attestation::envelope::{
-    NoKeyUnprotector, TestOnlyPlaintextUnprotector,
-};
+use retrocycles_arena_bridge::capture_attestation::envelope::select_unprotector;
 use retrocycles_arena_bridge::capture_attestation::verify::{VerifierConfig, verify_capture};
 
 const HELP: &str = "\
@@ -34,6 +32,9 @@ OPTIONS
                                   32-character lowercase hex value (replay guard)
   --allow-test-key-source         accept a test-only-plaintext key envelope.
                                   Not a trust anchor; for CI and frozen vectors
+  --allow-legacy-key-envelope     accept dpapi-current-user, the unbound scheme
+                                  written before session binding. Denied by
+                                  default: a same-user process can mint one
   --json                          print one machine-readable JSON line instead
                                   of the human report
   -h, --help                      print this help and exit 0
@@ -54,6 +55,11 @@ EXAMPLES
 NOTES
   The verifier never writes, repairs, or deletes evidence. It reads the capture
   directory and the artifacts it inventories.
+
+  On Windows the key source is the real DPAPI provider, and each envelope is
+  opened with entropy bound to the authenticated session ID and its own purpose
+  (session key or receipt key). Elsewhere no DPAPI provider is linked, so a
+  capture in a portable build reports INCOMPLETE rather than VERIFIED.
 ";
 
 fn main() -> ExitCode {
@@ -72,6 +78,7 @@ struct Options {
     expect_executable_sha256: Option<[u8; 32]>,
     expect_session_id: Option<[u8; 16]>,
     allow_test_key_source: bool,
+    allow_legacy_key_envelope: bool,
     json: bool,
 }
 
@@ -80,14 +87,10 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     };
 
-    let test_key = TestOnlyPlaintextUnprotector;
-    let no_key = NoKeyUnprotector;
-    let key_unprotector: &dyn retrocycles_arena_bridge::capture_attestation::envelope::KeyUnprotector =
-        if options.allow_test_key_source {
-            &test_key
-        } else {
-            &no_key
-        };
+    let key_unprotector = select_unprotector(
+        options.allow_test_key_source,
+        options.allow_legacy_key_envelope,
+    );
     let counters = BuiltInDecoders;
     let config = VerifierConfig {
         key_unprotector,
@@ -118,6 +121,7 @@ fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
     let mut expect_executable_sha256 = None;
     let mut expect_session_id = None;
     let mut allow_test_key_source = false;
+    let mut allow_legacy_key_envelope = false;
     let mut json = false;
 
     let mut index = 0;
@@ -134,6 +138,7 @@ fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
             }
             "--json" => json = true,
             "--allow-test-key-source" => allow_test_key_source = true,
+            "--allow-legacy-key-envelope" => allow_legacy_key_envelope = true,
             "--capture" => {
                 index += 1;
                 let value = args
@@ -181,6 +186,7 @@ fn parse_args(args: &[String]) -> Result<Option<Options>, String> {
         expect_executable_sha256,
         expect_session_id,
         allow_test_key_source,
+        allow_legacy_key_envelope,
         json,
     }))
 }

@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use retrocycles_arena_bridge::capture_attestation::decoders::BuiltInDecoders;
 use retrocycles_arena_bridge::capture_attestation::envelope::{
-    KeyEnvelope, KeyUnprotector, NoKeyUnprotector, TestOnlyPlaintextUnprotector,
+    KeyBinding, KeyEnvelope, KeyUnprotector, NoKeyUnprotector, SCHEME_DPAPI_SESSION_BOUND,
+    TestOnlyPlaintextUnprotector, default_unprotector, key_entropy, select_unprotector,
 };
 use retrocycles_arena_bridge::capture_attestation::evidence::{
     self, Evidence, RECEIPT_DOMAIN, SCHEMA_V2,
@@ -738,7 +739,11 @@ fn shutdown_request_round_trips_and_is_not_a_grant() {
 #[test]
 fn the_no_key_provider_never_produces_a_key() {
     let error = NO_KEY
-        .unprotect("test-only-plaintext", &SESSION_KEY)
+        .unprotect(
+            "test-only-plaintext",
+            &SESSION_KEY,
+            &KeyBinding::session(SESSION_ID),
+        )
         .expect_err("no provider");
     assert_eq!(error.code(), ReasonCode::KeyUnprotectUnavailable);
 }
@@ -792,5 +797,270 @@ fn the_verifier_cli_accepts_a_v2_capture() {
     assert!(
         stdout.contains("messages: START READY CHILD_FINAL"),
         "all three messages must be checked:\n{stdout}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Session- and purpose-bound key envelopes
+// ---------------------------------------------------------------------------
+
+use retrocycles_arena_bridge::capture_attestation::ProtoError;
+
+/// A second session, used to show that a bound envelope does not travel.
+static OTHER_SESSION: SessionId = [0x9f; 16];
+
+/// Stands in for DPAPI on a host that has none: the "protected" blob is
+/// `key_entropy(binding) || key`, so unprotection only succeeds when the verifier
+/// recomputes exactly the entropy the launcher used. `CryptUnprotectData` enforces
+/// the same separation inside Windows; the `#[cfg(windows)]` tests below check the
+/// real provider at runtime.
+struct BoundTestUnprotector;
+
+impl KeyUnprotector for BoundTestUnprotector {
+    fn unprotect(
+        &self,
+        scheme: &str,
+        blob: &[u8],
+        binding: &KeyBinding,
+    ) -> Result<[u8; 32], ProtoError> {
+        if scheme != SCHEME_DPAPI_SESSION_BOUND {
+            return Err(ProtoError::new(
+                ReasonCode::KeyUnprotectUnavailable,
+                format!("the bound test provider does not implement \"{scheme}\""),
+            ));
+        }
+        let entropy = key_entropy(binding);
+        if blob.len() != entropy.len() + 32 || !blob.starts_with(&entropy) {
+            return Err(ProtoError::new(
+                ReasonCode::KeyUnprotect,
+                "envelope does not open under this session and purpose",
+            ));
+        }
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&blob[entropy.len()..]);
+        Ok(key)
+    }
+
+    fn provider(&self) -> &'static str {
+        "bound-test"
+    }
+}
+
+static BOUND_TEST: BoundTestUnprotector = BoundTestUnprotector;
+
+fn bound_blob(key: &[u8; 32], binding: &KeyBinding) -> Vec<u8> {
+    let mut blob = key_entropy(binding);
+    blob.extend_from_slice(key);
+    blob
+}
+
+fn session_bound(key: &[u8; 32], session: SessionId) -> KeyEnvelope {
+    KeyEnvelope::dpapi_session_bound(bound_blob(key, &KeyBinding::session(session)))
+}
+
+fn receipt_bound(key: &[u8; 32], session: SessionId) -> KeyEnvelope {
+    KeyEnvelope::dpapi_session_bound(bound_blob(key, &KeyBinding::receipt(session)))
+}
+
+/// Writes a capture whose evidence carries the given envelopes and whose log is
+/// signed with the real session key, so only key recovery can fail.
+fn write_bound_capture(root: &Path, session_envelope: KeyEnvelope, receipt_envelope: KeyEnvelope) {
+    let artifacts = write_native_events(root);
+    let evidence = launcher::build_receipt(ReceiptInput {
+        material: &material(),
+        image_path: "C:/fixture/Retrocycles.exe".to_string(),
+        session_envelope,
+        receipt_envelope,
+        facts: facts(artifacts.clone()),
+    })
+    .expect("build receipt");
+    let bytes = evidence::encode_evidence(&evidence).expect("encode v2 evidence");
+    write_capture(root, Some(&message_log(artifacts)), None, Some(&bytes), &[]);
+}
+
+fn verify_with(
+    root: &Path,
+    key_unprotector: &dyn KeyUnprotector,
+) -> retrocycles_arena_bridge::capture_attestation::verify::Report {
+    let config = VerifierConfig {
+        key_unprotector,
+        record_counters: &DECODERS,
+        expect_executable_sha256: None,
+        expect_session_id: None,
+    };
+    verify_capture(root, &config)
+}
+
+#[test]
+fn a_bound_capture_verifies_only_under_its_own_session_and_purpose() {
+    let dir = TempDir::new();
+    write_bound_capture(
+        dir.path(),
+        session_bound(&SESSION_KEY, SESSION_ID),
+        receipt_bound(&RECEIPT_KEY, SESSION_ID),
+    );
+
+    let report = verify_with(dir.path(), &BOUND_TEST);
+    assert_eq!(report.status, Status::Verified, "{}", report.to_human());
+    assert_eq!(report.receipt.as_deref(), Some("verified"));
+}
+
+#[test]
+fn a_session_envelope_from_another_session_is_incomplete() {
+    let dir = TempDir::new();
+    write_bound_capture(
+        dir.path(),
+        session_bound(&SESSION_KEY, OTHER_SESSION),
+        receipt_bound(&RECEIPT_KEY, OTHER_SESSION),
+    );
+
+    let report = verify_with(dir.path(), &BOUND_TEST);
+    assert_ne!(report.status, Status::Verified, "{}", report.to_human());
+    assert_eq!(report.status, Status::Incomplete, "{}", report.to_human());
+    assert!(
+        has_code(&report, ReasonCode::KeyUnprotect),
+        "a wrong session must fail key recovery:\n{}",
+        report.to_human()
+    );
+}
+
+#[test]
+fn a_receipt_envelope_in_the_session_slot_is_incomplete() {
+    let dir = TempDir::new();
+    write_bound_capture(
+        dir.path(),
+        receipt_bound(&SESSION_KEY, SESSION_ID),
+        receipt_bound(&RECEIPT_KEY, SESSION_ID),
+    );
+
+    let report = verify_with(dir.path(), &BOUND_TEST);
+    assert_ne!(report.status, Status::Verified, "{}", report.to_human());
+    assert!(
+        has_code(&report, ReasonCode::KeyUnprotect),
+        "a session key envelope opened for the wrong purpose must fail:\n{}",
+        report.to_human()
+    );
+}
+
+#[test]
+fn swapped_session_and_receipt_envelopes_are_incomplete() {
+    let dir = TempDir::new();
+    write_bound_capture(
+        dir.path(),
+        receipt_bound(&RECEIPT_KEY, SESSION_ID),
+        session_bound(&SESSION_KEY, SESSION_ID),
+    );
+
+    let report = verify_with(dir.path(), &BOUND_TEST);
+    assert_ne!(report.status, Status::Verified, "{}", report.to_human());
+    assert!(
+        has_code(&report, ReasonCode::KeyUnprotect),
+        "swapping the two envelopes must fail both recoveries:\n{}",
+        report.to_human()
+    );
+}
+
+#[test]
+fn a_corrupted_session_envelope_is_incomplete() {
+    let dir = TempDir::new();
+    let mut session = session_bound(&SESSION_KEY, SESSION_ID);
+    let mut blob = session.blob().to_vec();
+    // Corrupt the binding region, the part a damaged protected blob loses first:
+    // the entropy no longer matches, so key recovery fails inside the provider.
+    blob[0] ^= 0xff;
+    session = KeyEnvelope::dpapi_session_bound(blob);
+
+    write_bound_capture(dir.path(), session, receipt_bound(&RECEIPT_KEY, SESSION_ID));
+
+    let report = verify_with(dir.path(), &BOUND_TEST);
+    assert_ne!(report.status, Status::Verified, "{}", report.to_human());
+    assert!(
+        has_code(&report, ReasonCode::KeyUnprotect),
+        "a corrupted envelope must fail key recovery:\n{}",
+        report.to_human()
+    );
+}
+
+#[test]
+fn the_test_only_provider_is_not_selected_by_default() {
+    let dir = TempDir::new();
+    let artifacts = write_native_events(dir.path());
+    let evidence = build_evidence(artifacts.clone());
+    let bytes = evidence::encode_evidence(&evidence).expect("encode v2 evidence");
+    write_capture(
+        dir.path(),
+        Some(&message_log(artifacts)),
+        None,
+        Some(&bytes),
+        &[],
+    );
+
+    let default = verify_with(dir.path(), select_unprotector(false, false));
+    assert_ne!(
+        default.status,
+        Status::Verified,
+        "a test-only envelope must never verify without the opt-in:\n{}",
+        default.to_human()
+    );
+    assert!(has_code(&default, ReasonCode::KeyUnprotectUnavailable));
+
+    let opted_in = verify_with(dir.path(), select_unprotector(true, false));
+    assert_eq!(
+        opted_in.status,
+        Status::Verified,
+        "--allow-test-key-source selects the plaintext provider:\n{}",
+        opted_in.to_human()
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn the_portable_default_provider_cannot_open_a_dpapi_envelope() {
+    assert_eq!(default_unprotector().provider(), "none");
+
+    let dir = TempDir::new();
+    write_bound_capture(
+        dir.path(),
+        session_bound(&SESSION_KEY, SESSION_ID),
+        receipt_bound(&RECEIPT_KEY, SESSION_ID),
+    );
+
+    let report = verify_with(dir.path(), default_unprotector());
+    assert_eq!(report.status, Status::Incomplete, "{}", report.to_human());
+    assert!(
+        has_code(&report, ReasonCode::KeyUnprotectUnavailable),
+        "a portable build has no DPAPI provider:\n{}",
+        report.to_human()
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn the_windows_default_provider_is_dpapi() {
+    assert_eq!(default_unprotector().provider(), "windows-dpapi");
+}
+
+#[cfg(windows)]
+#[test]
+fn dpapi_rejects_a_wrong_session_or_purpose() {
+    use retrocycles_arena_bridge::capture_attestation::launcher::windows::{
+        protect_session, unprotect_bound,
+    };
+
+    let envelope = protect_session(&SESSION_KEY, SESSION_ID).expect("protect the key");
+    assert_eq!(envelope.scheme(), SCHEME_DPAPI_SESSION_BOUND);
+
+    assert_eq!(
+        unprotect_bound(envelope.blob(), &KeyBinding::session(SESSION_ID))
+            .expect("open under its own binding"),
+        SESSION_KEY
+    );
+    assert!(
+        unprotect_bound(envelope.blob(), &KeyBinding::session(OTHER_SESSION)).is_err(),
+        "a wrong session must fail inside DPAPI"
+    );
+    assert!(
+        unprotect_bound(envelope.blob(), &KeyBinding::receipt(SESSION_ID)).is_err(),
+        "a wrong purpose must fail inside DPAPI"
     );
 }

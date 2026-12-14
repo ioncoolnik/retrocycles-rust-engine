@@ -2,9 +2,11 @@
 //!
 //! Both envelopes the launcher writes are protected with `CryptProtectData` under
 //! the current user, with `CRYPTPROTECT_UI_FORBIDDEN` so a headless launcher fails
-//! instead of prompting. Optional entropy binds the envelope to the protocol: a
-//! blob protected here does not unprotect as an unrelated application's DPAPI
-//! blob, and the receipt key never leaves launcher memory in raw form.
+//! instead of prompting. The optional entropy is [`key_entropy`]: the fixed
+//! protocol label, the authenticated 16-byte session ID and the key purpose. A
+//! blob therefore opens only under the session and purpose it was protected for,
+//! which separates the session key from the receipt key and stops an envelope from
+//! moving to another session.
 //!
 //! DPAPI current-user is not process isolation. Any process running as the same
 //! user can call `CryptUnprotectData` on these bytes. The receipt is authenticated
@@ -20,28 +22,51 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 
 use crate::capture_attestation::envelope::{
-    KeyEnvelope, KeyUnprotector, SCHEME_DPAPI_CURRENT_USER,
+    KeyBinding, KeyEnvelope, KeyUnprotector, SCHEME_DPAPI_CURRENT_USER, SCHEME_DPAPI_SESSION_BOUND,
+    SCHEME_TEST_ONLY_PLAINTEXT, TestOnlyPlaintextUnprotector, key_entropy,
 };
 use crate::capture_attestation::mac::KEY_BYTES;
+use crate::capture_attestation::messages::SessionId;
 use crate::capture_attestation::{ProtoError, ReasonCode, fail};
 
-/// Optional entropy for every launcher envelope, bound to the protocol.
-///
-/// The same label protects the session key and the receipt key: the two keys are
-/// separated by generation and by the receipt's key-separation check, and swapping
-/// the envelopes changes the receipt MAC because the envelope is inside the
-/// authenticated body.
-pub const KEY_ENTROPY_LABEL: &[u8] = b"RETROCYCLES-C01-LAUNCHER-KEY-v1";
-
-/// Protects one key with DPAPI under the current user.
-pub fn protect(key: &[u8; KEY_BYTES]) -> Result<KeyEnvelope, ProtoError> {
-    let blob = protect_bytes(key, KEY_ENTROPY_LABEL)?;
-    Ok(KeyEnvelope::dpapi_current_user(blob))
+/// Protects one key with DPAPI under the current user, bound to `binding`.
+pub fn protect(key: &[u8; KEY_BYTES], binding: &KeyBinding) -> Result<KeyEnvelope, ProtoError> {
+    let blob = protect_bytes(key, &key_entropy(binding))?;
+    Ok(KeyEnvelope::dpapi_session_bound(blob))
 }
 
-/// Recovers one protected key.
-pub fn unprotect(blob: &[u8]) -> Result<[u8; KEY_BYTES], ProtoError> {
-    let plain = unprotect_bytes(blob, KEY_ENTROPY_LABEL)?;
+/// Recovers a bound envelope under the session and purpose it was protected for.
+///
+/// The entropy is recomputed from `binding`, so a wrong session ID or a wrong key
+/// purpose makes `CryptUnprotectData` itself fail: the caller never sees a key.
+pub fn unprotect_bound(blob: &[u8], binding: &KeyBinding) -> Result<[u8; KEY_BYTES], ProtoError> {
+    let plain = unprotect_bytes(blob, &key_entropy(binding))?;
+    key_from(plain)
+}
+
+/// Recovers a legacy unbound envelope, which carries no session entropy.
+pub fn unprotect_legacy(blob: &[u8]) -> Result<[u8; KEY_BYTES], ProtoError> {
+    let plain = unprotect_bytes(blob, &[])?;
+    key_from(plain)
+}
+
+/// Protects the session key envelope of `session_id`.
+pub fn protect_session(
+    key: &[u8; KEY_BYTES],
+    session_id: SessionId,
+) -> Result<KeyEnvelope, ProtoError> {
+    protect(key, &KeyBinding::session(session_id))
+}
+
+/// Protects the receipt key envelope of `session_id`.
+pub fn protect_receipt(
+    key: &[u8; KEY_BYTES],
+    session_id: SessionId,
+) -> Result<KeyEnvelope, ProtoError> {
+    protect(key, &KeyBinding::receipt(session_id))
+}
+
+fn key_from(plain: Vec<u8>) -> Result<[u8; KEY_BYTES], ProtoError> {
     if plain.len() != KEY_BYTES {
         return fail(
             ReasonCode::KeyUnprotect,
@@ -56,21 +81,87 @@ pub fn unprotect(blob: &[u8]) -> Result<[u8; KEY_BYTES], ProtoError> {
     Ok(key)
 }
 
-/// The verifier's DPAPI provider. Refuses every scheme it does not implement.
+/// The verifier's DPAPI provider: bound envelopes only.
+///
+/// The legacy unbound scheme is refused here rather than opened, so a verifier
+/// that never asked for legacy support cannot be handed an envelope a same-user
+/// process minted under its own key.
 pub struct DpapiUnprotector;
 
 impl KeyUnprotector for DpapiUnprotector {
-    fn unprotect(&self, scheme: &str, blob: &[u8]) -> Result<[u8; KEY_BYTES], ProtoError> {
+    fn unprotect(
+        &self,
+        scheme: &str,
+        blob: &[u8],
+        binding: &KeyBinding,
+    ) -> Result<[u8; KEY_BYTES], ProtoError> {
+        match scheme {
+            SCHEME_DPAPI_SESSION_BOUND => unprotect_bound(blob, binding),
+            SCHEME_DPAPI_CURRENT_USER => fail(
+                ReasonCode::KeyUnprotectUnavailable,
+                "dpapi-current-user is the unbound legacy scheme; pass \
+                 --allow-legacy-key-envelope to accept it",
+            ),
+            other => fail(
+                ReasonCode::KeyUnprotectUnavailable,
+                format!("the DPAPI provider does not implement \"{other}\""),
+            ),
+        }
+    }
+
+    fn provider(&self) -> &'static str {
+        "windows-dpapi"
+    }
+}
+
+/// Opens the legacy unbound scheme. Selected only when the operator allows
+/// legacy envelopes explicitly.
+pub struct LegacyDpapiUnprotector;
+
+impl KeyUnprotector for LegacyDpapiUnprotector {
+    fn unprotect(
+        &self,
+        scheme: &str,
+        blob: &[u8],
+        _binding: &KeyBinding,
+    ) -> Result<[u8; KEY_BYTES], ProtoError> {
         if scheme != SCHEME_DPAPI_CURRENT_USER {
             return fail(
                 ReasonCode::KeyUnprotectUnavailable,
                 format!(
-                    "the DPAPI provider does not implement \"{scheme}\"; run verification on the \
-                     recording host"
+                    "the legacy DPAPI provider does not implement \"{scheme}\"; unbound envelopes \
+                     are the only legacy form"
                 ),
             );
         }
-        unprotect(blob)
+        unprotect_legacy(blob)
+    }
+
+    fn provider(&self) -> &'static str {
+        "windows-dpapi-legacy-unbound"
+    }
+}
+
+/// The DPAPI provider plus the test-only plaintext scheme, for
+/// `--allow-test-key-source`. Bound DPAPI envelopes still open, so the flag adds a
+/// key source instead of replacing the real one.
+pub struct WindowsTestKeyUnprotector;
+
+impl KeyUnprotector for WindowsTestKeyUnprotector {
+    fn unprotect(
+        &self,
+        scheme: &str,
+        blob: &[u8],
+        binding: &KeyBinding,
+    ) -> Result<[u8; KEY_BYTES], ProtoError> {
+        if scheme == SCHEME_TEST_ONLY_PLAINTEXT {
+            return TestOnlyPlaintextUnprotector.unprotect(scheme, blob, binding);
+        }
+        DpapiUnprotector.unprotect(scheme, blob, binding)
+    }
+
+    fn provider(&self) -> &'static str {
+        "windows-dpapi+test-only-plaintext"
     }
 }
 

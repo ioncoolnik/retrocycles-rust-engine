@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::capture_attestation::codec::{Json, encode_hex, to_canonical};
-use crate::capture_attestation::envelope::KeyUnprotector;
+use crate::capture_attestation::envelope::{KeyBinding, KeyUnprotector};
 use crate::capture_attestation::evidence::{self, Evidence};
 use crate::capture_attestation::frames;
 use crate::capture_attestation::mac;
@@ -827,9 +827,10 @@ fn verify_macs(
         );
         return;
     };
+    let binding = KeyBinding::session(evidence.session_id);
     let key = match evidence
         .key_envelope
-        .unprotect(checker.config.key_unprotector)
+        .unprotect(checker.config.key_unprotector, &binding)
     {
         Ok(key) => key,
         Err(error) => {
@@ -867,9 +868,10 @@ fn verify_receipt(
         report.receipt = Some("absent".to_string());
         return;
     };
+    let binding = KeyBinding::receipt(evidence.session_id);
     let receipt_key = match receipt
         .key_envelope
-        .unprotect(checker.config.key_unprotector)
+        .unprotect(checker.config.key_unprotector, &binding)
     {
         Ok(key) => key,
         Err(error) => {

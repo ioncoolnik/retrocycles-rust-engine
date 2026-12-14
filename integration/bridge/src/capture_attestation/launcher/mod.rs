@@ -209,6 +209,31 @@ pub struct ReceiptInput<'a> {
 /// key, an incomplete lifecycle narration, or a pre/post executable hash mismatch
 /// leaves the capture without evidence, which the verifier reports as
 /// `INCOMPLETE` rather than a false `VERIFIED`.
+/// Converts a native absolute path into the protocol's forward-slash form, for
+/// `START.image_path`, the evidence `image_path` and the grant `capture_root`.
+///
+/// `fs::canonicalize` on Windows returns the verbatim form (`\\?\C:\...`), whose
+/// backslashes the protocol rejects, so the serialized form is derived here:
+/// the `\\?\` prefix is dropped (the UNC form `\\?\UNC\server\share` becomes
+/// `//server/share`) and every backslash becomes a slash. The result is still a
+/// valid native Windows path — `CreateProcessW`, `CreateFileW` and `PathBuf`
+/// accept forward slashes — but it is only meant for serialization; the native
+/// `PathBuf` keeps its canonical form for process creation and filesystem
+/// access. On POSIX the conversion is an identity copy, which keeps the helper
+/// testable off Windows; a POSIX file name containing a backslash is out of
+/// scope because only the Windows launcher serializes absolute paths.
+pub fn protocol_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let stripped = match text.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(unc) => format!("//{unc}"),
+            None => rest.to_string(),
+        },
+        None => text.as_ref().to_string(),
+    };
+    stripped.replace('\\', "/")
+}
+
 /// Quotes one argument for a Windows command line exactly as the child CRT
 /// parses it (`CommandLineToArgvW` rules).
 ///

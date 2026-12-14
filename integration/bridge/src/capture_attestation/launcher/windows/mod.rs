@@ -129,7 +129,7 @@ pub fn run(options: &LauncherOptions) -> Result<LauncherOutcome, ProtoError> {
     child.resume()?;
 
     let creation_filetime = child.creation_filetime()?;
-    let image_path = image.to_string_lossy().to_string();
+    let image_path = launcher::protocol_path(&image);
     let start = Body::Start(Start {
         session_id: material.session_id,
         challenge: material.challenge,
@@ -142,7 +142,7 @@ pub fn run(options: &LauncherOptions) -> Result<LauncherOutcome, ProtoError> {
     let mut log = Vec::new();
     let grant = SessionGrant {
         session_id: material.session_id,
-        capture_root: capture_root.to_string_lossy().to_string(),
+        capture_root: launcher::protocol_path(&capture_root),
         session_key: material.session_key,
     };
     channel.send(&grant.encode_payload()?)?;

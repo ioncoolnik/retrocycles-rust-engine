@@ -653,6 +653,83 @@ fn a_child_argument_cannot_inject_extra_flags() {
 }
 
 #[test]
+fn windows_paths_are_serialized_in_protocol_form() {
+    // A drive-letter path with backslashes — what the user passes on the command
+    // line and what `fs::canonicalize` returns on Windows once the `\\?\` prefix
+    // is accounted for — is what broke the child's START decode.
+    assert_eq!(
+        launcher::protocol_path(Path::new(r"\\?\C:\Games\Retrocycles.exe")),
+        "C:/Games/Retrocycles.exe"
+    );
+    assert_eq!(
+        launcher::protocol_path(Path::new(r"C:\Games\Retrocycles.exe")),
+        "C:/Games/Retrocycles.exe"
+    );
+
+    // A verbatim UNC capture root keeps its UNC shape, minus the prefix.
+    assert_eq!(
+        launcher::protocol_path(Path::new(r"\\?\UNC\server\share\captures")),
+        "//server/share/captures"
+    );
+
+    // Already-protocol forms, including mixed separators, pass through.
+    assert_eq!(
+        launcher::protocol_path(Path::new("C:/Games/Retrocycles.exe")),
+        "C:/Games/Retrocycles.exe"
+    );
+    assert_eq!(
+        launcher::protocol_path(Path::new(r"C:\Games/capture")),
+        "C:/Games/capture"
+    );
+}
+
+#[test]
+fn a_canonicalized_windows_image_path_decodes_only_after_normalization() {
+    // `fs::canonicalize` on Windows yields the verbatim backslash form; that is
+    // the path the launcher used to serialize into START, and the child refused
+    // it with `E_SCHEMA: START.image_path: must use forward slashes`.
+    let native_form = Path::new(r"\\?\C:\fixture\Retrocycles.exe");
+
+    let mut raw = start_body();
+    raw.image_path = native_form.to_string_lossy().to_string();
+    let raw_frame = messages::sign_body(&SESSION_KEY, &Body::Start(raw)).expect("sign");
+    let raw_error = messages::decode_message(&raw_frame).expect_err("backslash path");
+    assert_eq!(raw_error.code(), ReasonCode::Schema);
+
+    let mut normalized = start_body();
+    normalized.image_path = launcher::protocol_path(native_form);
+    let normalized_frame =
+        messages::sign_body(&SESSION_KEY, &Body::Start(normalized)).expect("sign");
+    messages::decode_message(&normalized_frame).expect("forward-slash path");
+}
+
+#[test]
+fn a_normalized_capture_root_round_trips_in_the_grant() {
+    let mut normalized = grant();
+    normalized.capture_root = launcher::protocol_path(Path::new(r"\\?\C:\captures\run"));
+    assert_eq!(normalized.capture_root, "C:/captures/run");
+    let frame = normalized.encode_payload().expect("encode grant");
+    let decoded = SessionGrant::decode_payload(&frame).expect("decode grant");
+    assert_eq!(decoded.capture_root, "C:/captures/run");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_protocol_path_is_still_a_valid_native_windows_path() {
+    // Process creation and filesystem access keep using native paths; this pins
+    // that the serialized form never loses that property on a real host.
+    let native = fs::canonicalize(env::current_exe().expect("current exe")).expect("canonicalize");
+    let protocol = launcher::protocol_path(&native);
+    assert!(!protocol.contains('\\'), "{protocol}");
+    let reparsed = Path::new(&protocol);
+    assert!(reparsed.is_absolute(), "{protocol}");
+    assert_eq!(
+        fs::canonicalize(reparsed).expect("resolve the forward-slash path"),
+        native
+    );
+}
+
+#[test]
 fn artifact_paths_may_not_escape_the_capture_root() {
     let dir = TempDir::new();
     let error = launcher::measure_artifacts(dir.path(), &["../escape.arc".to_string()])

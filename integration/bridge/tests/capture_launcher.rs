@@ -1233,3 +1233,64 @@ fn every_flag_combination_names_its_scopes() {
         "windows-dpapi+legacy-unbound+test-only-plaintext"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Job-object containment (Windows runtime)
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+mod containment {
+    use super::*;
+    use retrocycles_arena_bridge::capture_attestation::launcher::windows::{
+        Channel, ChildProcess, Job, SpawnRequest,
+    };
+    use std::time::Duration;
+
+    /// Containment proof: the child dies because the job's last handle closes,
+    /// which is exactly what happens when the launcher process exits for any
+    /// reason, including a crash. A real `c01-capture-test-child` is spawned
+    /// suspended, assigned to the production `Job`, resumed, and left blocked on
+    /// the inherited pipe. Nothing else can end it: it would block forever and
+    /// this test would time out. Its own clean exit would report `--exit-code`.
+    #[test]
+    fn kill_on_close_ends_the_child_when_the_launcher_dies() {
+        let image = PathBuf::from(env!("CARGO_BIN_EXE_c01-capture-test-child"));
+        let job = Job::create().expect("create the kill-on-close job");
+        let mut channel = Channel::open().expect("create the inherited pipes");
+        let ends = channel.child_ends();
+        let arguments = vec![
+            "--c01-ipc-in".to_string(),
+            format!("{}", ends.ipc_in as usize),
+            "--c01-ipc-out".to_string(),
+            format!("{}", ends.ipc_out as usize),
+            "--exit-code".to_string(),
+            "7".to_string(),
+        ];
+        let inherited = [ends.ipc_in, ends.ipc_out];
+        let child = ChildProcess::spawn(SpawnRequest {
+            image: &image,
+            args: &arguments,
+            inherited: &inherited,
+        })
+        .expect("spawn the test child suspended");
+        job.assign(child.process_handle())
+            .expect("assign the suspended child to the job");
+        channel.close_child_ends();
+        child.resume().expect("resume the contained child");
+
+        // Launcher death: the last job handle closes and the kernel must
+        // terminate every process in the job.
+        drop(job);
+        let facts = child
+            .exit_facts(Duration::from_secs(30))
+            .expect("the child must exit when the job's last handle closes");
+        assert_ne!(
+            facts.exit_code, 7,
+            "the job must kill the child, not let it report its own exit code"
+        );
+        assert_ne!(
+            facts.exit_code, 0,
+            "the job must kill the child, not let it exit cleanly"
+        );
+    }
+}

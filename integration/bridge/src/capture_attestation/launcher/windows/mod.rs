@@ -29,7 +29,9 @@ pub use dpapi::{
     DpapiUnprotector, protect_legacy, protect_receipt, protect_session, unprotect_bound,
     unprotect_legacy,
 };
-pub use ipc::ChildPipe;
+pub use ipc::{Channel, ChildPipe};
+pub use job::Job;
+pub use process::{ChildProcess, SpawnRequest};
 
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
@@ -50,9 +52,6 @@ use crate::capture_attestation::{
     EVIDENCE_FILE_NAME_V2, MESSAGE_LOG_FILE_NAME, ProtoError, RECORDER_IDS, ReasonCode, fail,
 };
 
-use self::ipc::Channel;
-use self::job::Job;
-use self::process::{ChildProcess, SpawnRequest};
 use self::random::BcryptRandom;
 
 /// How the launcher is asked to run.

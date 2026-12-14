@@ -1,9 +1,15 @@
 # C01 native validation handoff (Windows)
 
-Status: **operator-run, not yet performed.** Prepared 2026-12-13 on Linux. Nothing in this document
-is a claim about Windows behaviour. C01 is **INCOMPLETE** and RL is **NOT READY**: neither changes
-until the runs below pass *and* dataset acceptance passes separately. A passing preflight is a
-diagnostic gate, not dataset acceptance, and `capture_status=complete` is not dataset acceptance.
+Status: **Windows runtime acceptance PERFORMED 2026-12-14** on the operator's Windows machine at
+`C:\rc-handoff-73fe`, fast-forwarded to `194de69bb2abce525c948502663b0eb667c2e675`, by the operator
+(operator-reported: launcher exit 0; START → READY → CHILD_FINAL; DPAPI
+`dpapi-current-user-session-v1`; evidence schema v2 with verified launcher receipt; native event
+artifact decoded; verifier status VERIFIED with zero findings; 38 launcher and 57 verifier tests
+passed). Phase 2A's one remaining gap is genuine **Job Object kill-on-close / orphan-process
+runtime proof**. Dataset acceptance still has not passed; RL remains NOT READY until it does. A
+passing preflight is a diagnostic gate, not dataset acceptance, and `capture_status=complete` is
+not dataset acceptance. Sections below retain the original per-step commands as the record of what
+was executed.
 
 What the Linux side has already established (2026-12-13, re-measured on this exact tree):
 
@@ -398,3 +404,35 @@ reconstructed. What changed:
 Evidence recorded on this workspace for that flow is the table at the end of section 8. Everything
 it marks NOT TESTED still needs the Windows machine; nothing in this document is a claim that a
 native build, a live capture or C01 acceptance has happened.
+
+## 10. Phase 2B recorder session and job containment (2026-12-14) — commands, not yet run here
+
+Phase 2B adds the child-side recorder session (`recorder_session.rs`), its C ABI
+(`recorder_ffi.rs`, `integration/include/c01_recorder_session.h`) and a scripted Windows proof of
+the Phase 2A job-containment gap (`tests/capture_launcher.rs`,
+`launcher_job_kills_a_child_that_never_receives_a_grant`). Nothing in this section has been
+executed on Windows by the Linux side; it is the operator's next acceptance step.
+
+From the Windows checkout, after fast-forwarding to the Phase 2B commit:
+
+```powershell
+# 1. Formatting and the Linux-compatible suites also run on Windows
+cargo fmt --all -- --check
+cargo build -p retrocycles-arena-bridge
+cargo test -p retrocycles-arena-bridge --test recorder_session
+cargo test -p retrocycles-arena-bridge --features c01-capture-launcher --test capture_launcher
+cargo test -p retrocycles-arena-bridge --features c01-capture-verify --test capture_attestation
+
+# 2. The containment proof on its own, with output kept for the record
+cargo test -p retrocycles-arena-bridge --features c01-capture-launcher `
+  --test capture_launcher containment::kill_on_close_ends_the_child_when_the_launcher_dies `
+  -- --nocapture --test-threads=1
+```
+
+Acceptance for step 2: the test passes, no `c01-capture-test-child.exe` process survives the test
+run (`Get-Process c01-capture-test-child -ErrorAction SilentlyContinue` prints nothing), and the
+test does not report `still alive after the job handle was released`.
+
+Acceptance for step 1: `recorder_session` reports 10 tests passed, `capture_launcher` 39 passed,
+`capture_attestation` 57 passed, and formatting exits 0. A number lower than these means the
+checkout is not at the Phase 2B commit.

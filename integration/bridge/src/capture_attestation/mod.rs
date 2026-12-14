@@ -28,6 +28,8 @@ pub mod handshake;
 pub mod launcher;
 pub mod mac;
 pub mod messages;
+pub mod recorder_ffi;
+pub mod recorder_session;
 pub mod verify;
 
 /// Protocol version carried in every message.

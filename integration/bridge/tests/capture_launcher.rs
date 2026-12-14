@@ -1064,3 +1064,95 @@ fn dpapi_rejects_a_wrong_session_or_purpose() {
         "a wrong purpose must fail inside DPAPI"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Legacy (unbound) envelope compatibility
+// ---------------------------------------------------------------------------
+
+use retrocycles_arena_bridge::capture_attestation::envelope::legacy_entropy;
+
+/// The Phase 2A launcher protected its envelopes with the label as entropy. Empty
+/// entropy would open no capture that shipper ever wrote, so the legacy path must
+/// carry these exact bytes.
+#[test]
+fn the_legacy_entropy_is_the_label_the_phase2a_launcher_wrote() {
+    let legacy = legacy_entropy();
+    assert_eq!(legacy, b"RETROCYCLES-C01-LAUNCHER-KEY-v1");
+    assert!(
+        !legacy.is_empty(),
+        "empty entropy would open no shipped legacy capture"
+    );
+
+    let bound = key_entropy(&KeyBinding::session(SESSION_ID));
+    assert_ne!(
+        legacy,
+        bound.as_slice(),
+        "a legacy blob must not open as a bound envelope"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_legacy_envelope_opens_only_under_its_published_entropy() {
+    use retrocycles_arena_bridge::capture_attestation::envelope::SCHEME_DPAPI_CURRENT_USER;
+    use retrocycles_arena_bridge::capture_attestation::launcher::windows::{
+        protect_legacy, unprotect_bound, unprotect_legacy,
+    };
+
+    let envelope = protect_legacy(&SESSION_KEY).expect("protect as the old launcher did");
+    assert_eq!(envelope.scheme(), SCHEME_DPAPI_CURRENT_USER);
+    assert!(envelope.is_legacy_unbound());
+
+    assert_eq!(
+        unprotect_legacy(envelope.blob()).expect("the label entropy must open it"),
+        SESSION_KEY
+    );
+    assert!(
+        unprotect_bound(envelope.blob(), &KeyBinding::session(SESSION_ID)).is_err(),
+        "a legacy blob must not open as a session-bound envelope"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn allowing_legacy_adds_a_scope_instead_of_replacing_the_bound_one() {
+    use retrocycles_arena_bridge::capture_attestation::launcher::windows::{
+        DpapiUnprotector, protect_session, unprotect_bound,
+    };
+
+    let envelope = protect_session(&SESSION_KEY, SESSION_ID).expect("protect the session key");
+    let provider = DpapiUnprotector::new().allowing_legacy();
+    assert_eq!(provider.provider(), "windows-dpapi+legacy-unbound");
+    assert_eq!(
+        provider
+            .unprotect(
+                envelope.scheme(),
+                envelope.blob(),
+                &KeyBinding::session(SESSION_ID)
+            )
+            .expect("a bound envelope still opens with legacy allowed"),
+        SESSION_KEY
+    );
+    assert_eq!(
+        unprotect_bound(envelope.blob(), &KeyBinding::session(SESSION_ID)).expect("direct open"),
+        SESSION_KEY
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn every_flag_combination_names_its_scopes() {
+    assert_eq!(select_unprotector(false, false).provider(), "windows-dpapi");
+    assert_eq!(
+        select_unprotector(false, true).provider(),
+        "windows-dpapi+legacy-unbound"
+    );
+    assert_eq!(
+        select_unprotector(true, false).provider(),
+        "windows-dpapi+test-only-plaintext"
+    );
+    assert_eq!(
+        select_unprotector(true, true).provider(),
+        "windows-dpapi+legacy-unbound+test-only-plaintext"
+    );
+}

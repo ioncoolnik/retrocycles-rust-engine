@@ -53,6 +53,15 @@ pub const SCHEMES: [&str; 3] = [
 /// The fixed protocol label every DPAPI entropy starts with.
 pub const KEY_ENTROPY_LABEL: &[u8] = b"RETROCYCLES-C01-LAUNCHER-KEY-v1";
 
+/// Entropy of the unbound legacy scheme: the label alone.
+///
+/// The Phase 2A launcher protected its envelopes with exactly these bytes, so the
+/// legacy path applies them and nothing else. Empty entropy would open no capture
+/// that a shipped launcher ever wrote.
+pub fn legacy_entropy() -> &'static [u8] {
+    KEY_ENTROPY_LABEL
+}
+
 /// Which key an envelope holds. Part of the variance of [`key_entropy`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyPurpose {
@@ -322,21 +331,24 @@ pub fn select_unprotector(
 ) -> &'static dyn KeyUnprotector {
     #[cfg(windows)]
     {
-        use crate::capture_attestation::launcher::windows::{
-            DpapiUnprotector, LegacyDpapiUnprotector, WindowsTestKeyUnprotector,
-        };
+        use crate::capture_attestation::launcher::windows::DpapiUnprotector;
 
-        static DPAPI: DpapiUnprotector = DpapiUnprotector;
-        static LEGACY_DPAPI: LegacyDpapiUnprotector = LegacyDpapiUnprotector;
-        static DPAPI_WITH_TEST_KEY: WindowsTestKeyUnprotector = WindowsTestKeyUnprotector;
+        // One provider type, four fixed scope combinations, so a flag can only add
+        // a scope: an operator who allows legacy envelopes still verifies the
+        // bound captures the current launcher writes.
+        static BOUND: DpapiUnprotector = DpapiUnprotector::new();
+        static BOUND_LEGACY: DpapiUnprotector = DpapiUnprotector::new().allowing_legacy();
+        static BOUND_TEST_KEY: DpapiUnprotector = DpapiUnprotector::new().allowing_test_key();
+        static BOUND_LEGACY_TEST_KEY: DpapiUnprotector = DpapiUnprotector::new()
+            .allowing_legacy()
+            .allowing_test_key();
 
-        if allow_test_key_source {
-            return &DPAPI_WITH_TEST_KEY;
+        match (allow_test_key_source, allow_legacy_key_envelope) {
+            (true, true) => &BOUND_LEGACY_TEST_KEY,
+            (true, false) => &BOUND_TEST_KEY,
+            (false, true) => &BOUND_LEGACY,
+            (false, false) => &BOUND,
         }
-        if allow_legacy_key_envelope {
-            return &LEGACY_DPAPI;
-        }
-        &DPAPI
     }
     #[cfg(not(windows))]
     {

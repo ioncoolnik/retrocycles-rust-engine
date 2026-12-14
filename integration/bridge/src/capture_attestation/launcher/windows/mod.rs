@@ -26,8 +26,8 @@ mod process;
 mod random;
 
 pub use dpapi::{
-    DpapiUnprotector, LegacyDpapiUnprotector, WindowsTestKeyUnprotector, protect_receipt,
-    protect_session, unprotect_bound, unprotect_legacy,
+    DpapiUnprotector, protect_legacy, protect_receipt, protect_session, unprotect_bound,
+    unprotect_legacy,
 };
 pub use ipc::ChildPipe;
 

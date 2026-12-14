@@ -11,6 +11,7 @@ crate-type = ["rlib", "staticlib"]
 
 [features]
 c01-capture-verify = []
+c01-capture-launcher = ["c01-capture-verify"]
 recording-cpu-profile = []
 spatial-allocation-profile = []
 route-tail-profile = []
@@ -19,6 +20,16 @@ route-tail-profile = []
 name = "c01-capture-verify"
 path = "src/bin/c01_capture_verify.rs"
 required-features = ["c01-capture-verify"]
+
+[[bin]]
+name = "c01-capture-launcher"
+path = "src/bin/c01_capture_launcher.rs"
+required-features = ["c01-capture-launcher"]
+
+[[bin]]
+name = "c01-capture-test-child"
+path = "src/bin/c01_capture_test_child.rs"
+required-features = ["c01-capture-launcher"]
 
 [dependencies]
 arena-engine = { path = "../.." }
@@ -29,7 +40,15 @@ sha2 = "0.10.9"
 rustix = { version = "0.38.44", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 tempfile = "3.8"

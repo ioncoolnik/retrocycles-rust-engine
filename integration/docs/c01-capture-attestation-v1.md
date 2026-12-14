@@ -1,10 +1,11 @@
 # Retrocycles C01 Capture Attestation Protocol v1
 
-Status: Phase 1 implemented, record decoding included. The portable protocol core and the offline verifier exist in
-`integration/bridge/src/capture_attestation/` (with built-in record decoders in `decoders.rs`), the frozen START, READY and CHILD_FINAL vectors are
-pinned, and `c01-capture-verify` is built behind the `c01-capture-verify` feature. There is still no
-native launcher, no recorder handshake, and no Windows DPAPI provider;
-those belong to the recorder/launcher stage and are listed under Phase boundary.
+Status: Phase 1 and Phase 2A implemented. The portable protocol core, the offline verifier with built-in record decoders, and the launcher's portable receipt assembly exist in
+`integration/bridge/src/capture_attestation/`; the frozen START, READY and CHILD_FINAL vectors are pinned; `c01-capture-verify` is built behind the `c01-capture-verify` feature and the
+Windows launcher and deterministic test child behind `c01-capture-launcher`. Phase 2A adds `launcher-evidence-v2.json` with an authenticated receipt, the inherited-pipe handshake, job-object
+containment, the DPAPI current-user provider and the Windows launcher itself. The Windows code type-checks for the `i686-pc-windows-gnu` target with the `c01-capture-launcher` feature, but it has
+never been linked or executed on a Windows host; Windows runtime acceptance is listed under Phase boundary and has NOT been performed. The native recorder handshake is Phase 2B and is
+not implemented.
 
 ## Trust boundary
 
@@ -12,9 +13,11 @@ The protocol is for local Windows development. It is intended to detect accident
 
 ## Session creation and key ownership
 
-For each run the native launcher creates a fresh empty capture directory without following reparse points. It generates a cryptographically random 16-byte session ID, 32-byte challenge, 32-byte HMAC key, and 32-byte launcher nonce. It hashes the selected absolute executable before launch, starts that exact image using `CreateProcessW`, explicitly allowlists inherited handles through `STARTUPINFOEX` and `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, retains the process handle, and obtains PID, process creation `FILETIME` through `GetProcessTimes`, and image path from the held process. The launcher closes its child-side pipe handle after process creation; the game closes its parent-side copy.
+For each run the native launcher creates a fresh empty capture directory without following reparse points. It generates a cryptographically random 16-byte session ID, 32-byte challenge, 32-byte launcher nonce, 32-byte session HMAC key and a separate 32-byte receipt key. It hashes the selected absolute executable before launch, creates that exact image with `CreateProcessW` using `CREATE_SUSPENDED`, `EXTENDED_STARTUPINFO_PRESENT` and an inheritance list naming exactly the two pipe ends, assigns the still-suspended process to a job object configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and only then calls `ResumeThread`. If job assignment fails the child is terminated while suspended, so it never runs a single instruction outside containment; breakaway is not enabled. The launcher retains the process handle and derives PID, creation `FILETIME` through `GetProcessTimes`, exit code and exit `FILETIME` from it, never from the child.
 
-The raw HMAC key stays in launcher memory and is transmitted once through an inherited anonymous pipe. It is never passed in environment variables or the command line, and the raw key is never written to disk. What the launcher writes is a key envelope: the key protected with DPAPI in current-user scope. Restart requires a new directory, session, challenge, nonce, key, and envelope. Frames are 32-bit little-endian length-prefixed, limited to 64 KiB, with exactly one START, READY and CHILD_FINAL in that order. Duplicate, out-of-order, malformed, truncated, oversized, trailing, or unexpected EOF invalidates the session.
+Two control frames travel over the inherited pipe and are never written to the message log: the session grant (session ID, capture root, raw session key) before START, and the shutdown request after READY. The raw session key therefore never appears in environment variables, argv or on disk; only its handle numbers travel in argv. The launcher closes its copies of the child ends after process creation, and a bounded read timeout on each expected message turns a hung child into INCOMPLETE rather than a hang. Frames are 32-bit little-endian length-prefixed, limited to 64 KiB, with exactly one START, READY and CHILD_FINAL in that order. Duplicate, out-of-order, malformed, truncated, oversized, trailing, or unexpected EOF invalidates the session.
+
+Phase 2A ships a deterministic test child (`c01-capture-test-child`) that follows this handshake, writes one real native event through the same recorder the game uses, declares zero records for the other recorders, and exits with a fixed code. It exists to exercise the launcher, the pipes, the job object, the exit facts and the receipt on a Windows host before the recorder handshake exists; it is not the recorder.
 
 ## Canonical UTF-8 JSON
 
@@ -36,6 +39,14 @@ CHILD_FINAL is authored by the child while it is still alive, so it carries no e
 
 Launcher receipt, carried in `launcher-evidence-v1.json`: `version`; `type` string `LAUNCHER_EVIDENCE`; `trust_boundary` string `local_windows_development`; `session_id`; `challenge`; `launcher_nonce`; `pid`; `process_creation_filetime`; `image_path`; `executable_sha256_pre`; `executable_sha256_post`; `process_exit_filetime` u64; `process_exit_code` i32; `lifecycle`, a non-empty in-order subsequence of the lifecycle below that must include `IMAGE_MEASURED`, `START_SENT`, `READY_AUTHENTICATED`, `PROCESS_EXITED`, `FINAL_AUTHENTICATED`, and `ARTIFACTS_REHASHED`; `artifacts`, the launcher's independently measured inventory, sorted by path; and `key_envelope`, an object `{scheme, blob_hex}` where `scheme` is `dpapi-current-user` for a real capture.
 
+### Authenticated launcher evidence (schema v2)
+
+The launcher writes `launcher-evidence-v2.json`: the v1 fields in the same order with three differences. `version` is integer 2, a second envelope `receipt_key_envelope` `{scheme, blob_hex}` follows `key_envelope`, and a final `receipt_mac` field carries 64 lowercase hex characters. Canonical order places `receipt_mac` between `receipt_key_envelope` and `session_id`.
+
+`receipt_mac` is HMAC-SHA256 under domain `RETROCYCLES-C01-LAUNCHER-RECEIPT-v1` over the canonical v2 body with only `receipt_mac` omitted. The receipt-key envelope is inside that authenticated body, so changing a fact, the envelope, or its protection breaks the tag. The receipt key is generated by the launcher, never transmitted to the child, protected with `CryptProtectData` in current-user scope, and separate from the session key; the verifier rejects a receipt whose key equals the session key (`E_EVIDENCE_MISMATCH`).
+
+Schema v1 documents still decode and verify exactly as before, as evidence without a receipt. A v2 document is never verified as v1: `launcher-evidence-v2.json` is read in preference to the v1 file, and a schema or receipt failure in it is reported rather than retried against the older file. A v2 body missing `receipt_mac` or `receipt_key_envelope` is a schema error, an unknown `version` is rejected, and an unsigned v2 receipt is never encoded.
+
 The launcher independently hashes every artifact after process exit and compares path, size, and SHA-256 with CHILD_FINAL. Require exactly:
 
 ```text
@@ -54,11 +65,14 @@ Use a 32-byte launcher-held key and constant-time MAC comparison. Authenticated 
 RETROCYCLES-C01-START-v1\0 || canonical START body
 RETROCYCLES-C01-READY-v1\0 || canonical READY body
 RETROCYCLES-C01-CHILD_FINAL-v1\0 || canonical CHILD_FINAL body
+RETROCYCLES-C01-LAUNCHER-RECEIPT-v1\0 || canonical v2 evidence body without receipt_mac
 ```
 
-The launcher writes `launcher-evidence-v1.json` containing its receipt (exit facts from the held handle), executable pre/post hashes, lifecycle narration, the independently measured artifact inventory, and the key envelope. The raw key is never persisted: only the DPAPI-protected envelope is written, and only the launcher writes it, never the child. The evidence file is not self-authenticating; its trust derives from the trusted launcher and host and must be described that way by the verifier.
+The launcher writes `launcher-evidence-v2.json` with its authenticated receipt (exit facts from the held handle, executable pre/post hashes, lifecycle narration, the independently measured artifact inventory, both key envelopes and the receipt MAC); the v1 file name remains readable. The raw session key is never persisted: only the DPAPI-protected envelope is written, and only the launcher writes it, never the child. The same holds for the receipt key, which the child never receives at all.
 
-The portable verifier never links a Windows API. It defines the envelope format and takes an injected unprotect function; the real `CryptUnprotectData` provider belongs to the Windows stage. A portable build therefore reports `E_KEY_UNPROTECT_UNAVAILABLE` for a `dpapi-current-user` envelope instead of pretending to hold a trust anchor. The scheme `test-only-plaintext` exists for the frozen vectors and CI, carries the raw key, and is refused by `c01-capture-verify` unless `--allow-test-key-source` is passed; reports name the key source they used.
+The portable verifier never links a Windows API: it defines the envelope format and takes an injected unprotect function. The Windows stage supplies the real provider (`launcher::windows::DpapiUnprotector`, wrapping `CryptUnprotectData` with `CRYPTPROTECT_UI_FORBIDDEN` and the protocol entropy label `RETROCYCLES-C01-LAUNCHER-KEY-v1`), and the launcher protects both keys with `CryptProtectData`. A portable build therefore reports `E_KEY_UNPROTECT_UNAVAILABLE` for a `dpapi-current-user` envelope instead of pretending to hold a trust anchor. The scheme `test-only-plaintext` exists for the frozen vectors and CI, carries the raw key, and is refused by `c01-capture-verify` unless `--allow-test-key-source` is passed; reports name the key source they used.
+
+DPAPI current-user protects the keys at rest; it is not process isolation. Any process running as the same user can call `CryptUnprotectData` on these bytes. The receipt is authoritative only because the receipt key is generated by the launcher, kept in launcher memory, never given to the child, and used under a domain the child's key cannot produce, inside the same trusted-launcher-and-host boundary as the rest of the evidence.
 
 ## Lifecycle and failure behavior
 
@@ -146,8 +160,24 @@ c01-capture-verify --capture <DIR> [--expect-executable-sha256 <HEX>] [--expect-
 
 Exit codes: 0 `VERIFIED`, 3 `INCOMPLETE`, 1 `REJECTED`, 2 usage error. Results go to stdout, diagnostics to stderr, and the verifier never writes into the capture directory.
 
+The report states which evidence schema it verified: `evidence_schema` is `2` for a document with a receipt, `1` for a legacy document, and `receipt` is `verified` only when the schema v2 receipt tag checked out under its own receipt key. A v1 document reports `receipt: absent`, so a consumer that needs the launcher-anchored binding must require schema `2` and `receipt: verified`; accepting a v1 result instead is a downgrade. Because a v1 document's session key is wrapped by whoever holds the capture directory, a v1 capture can be forged locally by that user, and the absent receipt is the only visible sign of it.
+
 ## Current conflicts and phase boundary
 
 Current `route_provenance.rs` creates identity inside the recorder, measures `current_exe`, records unknown process start, and labels itself `recorded_metadata_not_attestation`. Current launch scripts use `Start-Process` without a retained native process handle or inherited IPC. Recorders can independently create `CaptureStart` values, and record formats do not uniformly bind records to one session. Existing captures cannot satisfy this protocol.
 
-Phase 1 (this document's implementation) covers the portable protocol core, the offline verifier with its built-in record decoders, the feature-gated CLI, the integration tests, and these vectors. Still out of scope, and therefore still unproven: the native Windows launcher and its receipt authoring, the recorder handshake, the `CryptProtectData`/`CryptUnprotectData` provider, and record-level session binding for observations (a format change). Until the launcher and provider land, no real capture can reach `VERIFIED`, and this document must not be read as evidence that a Windows run has been validated.
+Phase 1 covers the portable protocol core, the offline verifier with its built-in record decoders, the feature-gated CLI, the integration tests, and these vectors. Phase 2A covers the Windows launcher, the restricted inherited pipe, job-object containment, the DPAPI current-user provider, schema v2 with the receipt MAC, the deterministic test child, and the portable tests that build a v2 capture and hand it to the Phase 1 verifier unchanged.
+
+Still out of scope, and therefore still unproven: the native recorder handshake (Phase 2B), and record-level session binding for observations (a format change).
+
+**Windows runtime acceptance of Phase 2A has NOT been performed.** What exists is a `cargo check` for `i686-pc-windows-gnu` with the `c01-capture-launcher` feature, which type-checks the Windows code against the vendored `windows-sys 0.61.2` declarations; that build is never linked (no mingw linker is installed here) and nothing in it has been executed. Not yet observed on any host: DPAPI protect/unprotect, handle-list inheritance, `AssignProcessToJobObject` and kill-on-job-close, `CREATE_SUSPENDED`/`ResumeThread` ordering, the launcher's actual receipt over a real child, and the deterministic test-child scenarios. Phase 2A must not be called complete, and this document must not be read as evidence that a Windows capture was validated, until those runtime tests pass on a Windows host. No real capture should be treated as `VERIFIED` on the basis of this document alone.
+
+Security review of the Phase 2A diff (pre-delivery) recorded these controls and residual risks:
+
+* The receipt MAC is verified with the protocol's constant-time comparison, not a byte-wise `!=`.
+* The verifier reports `evidence_schema` and `receipt`, so a schema v2 capture that is rewritten as v1 is visible as `receipt: absent` rather than silently verifying.
+* The child command line is quoted by the CRT rules, so a value containing a space or a quote cannot inject extra arguments into the child.
+* Residual: the control frames (session grant, `READY`/`FINAL` ordering, shutdown) carry no MAC and rely on the pipe having exactly two ends and no third inheritor; they must be trusted only as far as that containment holds, and Phase 2B must not extend the pipe to any other process.
+* Residual: the session key, the receipt key and the DPAPI plaintext are held in ordinary buffers and are not zeroized after use.
+* Residual: the deterministic test child accepts the `capture_root` from the grant without re-checking that it is absolute. That is acceptable while the launcher alone writes grants; Phase 2B's recorder handshake must validate it.
+* Residual: the launcher writes `launcher-evidence-v2.json` and the message log into a directory the user controls, so an attacker who can write there can delete or replace the evidence. The receipt binds the record to the launcher key, not to the directory.

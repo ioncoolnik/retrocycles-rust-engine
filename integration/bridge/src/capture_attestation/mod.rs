@@ -7,13 +7,15 @@
 //!
 //! This module is policy free. It never decides whether a capture is acceptable
 //! on its own: [`verify`] classifies one capture directory and reports the
-//! reason codes it used. The Windows launcher and the recorder handshake are not
-//! part of this phase; messages are decoded from bytes the launcher produced.
+//! reason codes it used. The Windows process, pipe, job-object and DPAPI code
+//! lives under [`launcher::windows`] behind `cfg(windows)`; the native recorder
+//! handshake is not part of this phase.
 //!
 //! Trust boundary: local Windows development. Evidence authored by the launcher
 //! is trusted because the launcher and host are trusted, never because the
-//! evidence authenticates itself. Nothing here is hardware-backed, remote, or
-//! universal attestation.
+//! evidence authenticates itself. The receipt tag proves that the holder of the
+//! receipt key authored those facts under the same trust root. Nothing here is
+//! hardware-backed, remote, or universal attestation.
 
 use std::fmt;
 
@@ -22,6 +24,8 @@ pub mod decoders;
 pub mod envelope;
 pub mod evidence;
 pub mod frames;
+pub mod handshake;
+pub mod launcher;
 pub mod mac;
 pub mod messages;
 pub mod verify;
@@ -42,7 +46,15 @@ pub const RECORDER_IDS: [&str; 5] = [
 pub const MESSAGE_LOG_FILE_NAME: &str = "messages-v1.bin";
 
 /// File holding launcher evidence, relative to a capture root.
+///
+/// Schema v1 carries the facts without a receipt. It still decodes, and it is
+/// only read when no v2 document is present.
 pub const EVIDENCE_FILE_NAME: &str = "launcher-evidence-v1.json";
+
+/// File holding authenticated launcher evidence, relative to a capture root.
+///
+/// Preferred over the v1 file: a v2 document is never verified as v1.
+pub const EVIDENCE_FILE_NAME_V2: &str = "launcher-evidence-v2.json";
 
 /// One-line description of what the verdict does and does not mean.
 pub const TRUST_BOUNDARY_LABEL: &str = "local Windows development; launcher-authored evidence is \
@@ -106,6 +118,8 @@ pub enum ReasonCode {
     EvidenceSchema,
     /// Process exit facts are missing or contradict the capture window.
     ReceiptMismatch,
+    /// The receipt MAC over the canonical v2 evidence body does not match.
+    ReceiptMac,
     /// FILETIME values are not monotonically ordered.
     TimestampOrder,
     /// Executable hashes differ before and after launch, or differ from the expected candidate.
@@ -149,6 +163,7 @@ impl ReasonCode {
             Self::EvidenceMissing => "E_EVIDENCE_MISSING",
             Self::EvidenceSchema => "E_EVIDENCE_SCHEMA",
             Self::ReceiptMismatch => "E_RECEIPT_MISMATCH",
+            Self::ReceiptMac => "E_RECEIPT_MAC",
             Self::TimestampOrder => "E_TIMESTAMP_ORDER",
             Self::ExecutableMismatch => "E_EXECUTABLE_MISMATCH",
             Self::KeyUnprotectUnavailable => "E_KEY_UNPROTECT_UNAVAILABLE",

@@ -246,6 +246,7 @@ fn frozen_evidence() -> Evidence {
         lifecycle: frozen_lifecycle(),
         artifacts: frozen_artifacts(),
         key_envelope: KeyEnvelope::test_only_plaintext(&key()),
+        receipt: None,
     }
 }
 

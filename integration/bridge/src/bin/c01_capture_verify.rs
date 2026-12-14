@@ -23,7 +23,10 @@ USAGE
 
 OPTIONS
   --capture <DIR>                 capture root holding messages-v1.bin and
-                                  launcher-evidence-v1.json (required)
+                                  launcher-evidence-v1.json or
+                                  launcher-evidence-v2.json (required; v2 is
+                                  preferred when both are present and its
+                                  receipt is authenticated, never downgraded)
   --expect-executable-sha256 <HEX>
                                   reject the capture unless the executable hash
                                   is this 64-character lowercase hex value

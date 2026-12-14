@@ -6,22 +6,43 @@
 //! executable hashes measured before and after the run, the launcher's own
 //! artifact inventory, and the key envelope.
 //!
-//! This file is evidence, not proof. It is trusted only because the launcher and
-//! host are trusted; it never authenticates itself.
+//! `launcher-evidence-v2.json` is the authenticated form of the same document.
+//! It adds a second key envelope, holding the receipt key that never reaches the
+//! child, and `receipt_mac`: an HMAC-SHA256 under [`RECEIPT_DOMAIN`] over the
+//! canonical v2 body with only `receipt_mac` omitted. The receipt-key envelope is
+//! inside the authenticated body, so neither the facts nor the protection of the
+//! receipt key can be changed without the tag failing. Schema v1 documents still
+//! decode, unchanged, as evidence without a receipt; a v2 document never verifies
+//! as v1.
+//!
+//! Evidence is trust-rooted in the launcher and host, never in itself: the
+//! receipt proves that the holder of the receipt key authored these bytes, and
+//! the launcher and host remain the reason that matters.
 
 use crate::capture_attestation::codec::{
     self, Fields, Json, decode_hex, expect_array, expect_i32, expect_str, expect_u32, expect_u64,
     to_canonical,
 };
 use crate::capture_attestation::envelope::KeyEnvelope;
+use crate::capture_attestation::mac::{self, KEY_BYTES, TAG_BYTES};
 use crate::capture_attestation::messages::{Artifact, Hash, SessionId, validate_artifact_path};
-use crate::capture_attestation::{LIFECYCLE, PROTOCOL_VERSION, ProtoError, ReasonCode, fail};
+use crate::capture_attestation::{LIFECYCLE, ProtoError, ReasonCode, fail};
 
-/// File name of the evidence document inside a capture root.
+/// Value of the `type` field in an evidence document.
 pub const EVIDENCE_TYPE: &str = "LAUNCHER_EVIDENCE";
 
 /// The only trust boundary this protocol version describes.
 pub const TRUST_BOUNDARY: &str = "local_windows_development";
+
+/// Evidence schema version written before the receipt existed.
+pub const SCHEMA_V1: u32 = 1;
+
+/// Evidence schema version carrying the receipt key envelope and receipt MAC.
+pub const SCHEMA_V2: u32 = 2;
+
+/// Domain of the receipt MAC. Fixed per document type so a receipt tag can never
+/// verify as a protocol message tag or the reverse.
+pub const RECEIPT_DOMAIN: &str = "RETROCYCLES-C01-LAUNCHER-RECEIPT-v1";
 
 /// Lifecycle stages a launcher must narrate for a complete capture. The exit
 /// facts in the receipt are only meaningful after `FINAL_AUTHENTICATED`, so that
@@ -34,6 +55,26 @@ pub const REQUIRED_LIFECYCLE: [&str; 6] = [
     "FINAL_AUTHENTICATED",
     "ARTIFACTS_REHASHED",
 ];
+
+/// The launcher's receipt over the evidence body (schema v2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Receipt {
+    /// DPAPI current-user envelope of the receipt key. Never the raw key.
+    pub key_envelope: KeyEnvelope,
+    /// HMAC-SHA256 over [`EVIDENCE_TYPE`] under [`RECEIPT_DOMAIN`], with
+    /// `receipt_mac` omitted from the authenticated body.
+    pub mac: Option<[u8; TAG_BYTES]>,
+}
+
+impl Receipt {
+    /// An unsigned receipt; the launcher signs it before encoding.
+    pub fn new(key_envelope: KeyEnvelope) -> Self {
+        Self {
+            key_envelope,
+            mac: None,
+        }
+    }
+}
 
 /// Launcher-authored evidence for one capture.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,9 +96,79 @@ pub struct Evidence {
     pub lifecycle: Vec<String>,
     pub artifacts: Vec<Artifact>,
     pub key_envelope: KeyEnvelope,
+    /// Schema v2 receipt. `None` in a v1 document.
+    pub receipt: Option<Receipt>,
 }
 
-/// Decodes `launcher-evidence-v1.json`.
+impl Evidence {
+    /// Schema version this document encodes as: v2 exactly when it carries a
+    /// receipt, v1 otherwise.
+    pub fn schema_version(&self) -> u32 {
+        if self.receipt.is_some() {
+            SCHEMA_V2
+        } else {
+            SCHEMA_V1
+        }
+    }
+
+    /// Canonical v2 body with `receipt_mac` omitted: exactly the bytes the
+    /// receipt tag authenticates. The receipt-key envelope is included.
+    pub fn receipt_body(&self) -> Result<Vec<u8>, ProtoError> {
+        render(self, SCHEMA_V2, None)
+    }
+
+    /// Signs the receipt with the launcher-held receipt key.
+    ///
+    /// The receipt key must be independent of the session key: it is the only
+    /// key the child never receives.
+    pub fn sign_receipt(&mut self, receipt_key: &[u8; KEY_BYTES]) -> Result<(), ProtoError> {
+        let body = self.receipt_body()?;
+        let tag = mac::compute(receipt_key, RECEIPT_DOMAIN, &body);
+        let receipt = self.receipt.as_mut().ok_or_else(|| {
+            ProtoError::new(
+                ReasonCode::EvidenceSchema,
+                "launcher evidence: cannot sign a receipt that is not present",
+            )
+        })?;
+        receipt.mac = Some(tag);
+        Ok(())
+    }
+
+    /// Verifies the receipt tag in constant time. A v1 document has no receipt
+    /// and therefore nothing to verify as v2.
+    pub fn verify_receipt(&self, receipt_key: &[u8; KEY_BYTES]) -> Result<(), ProtoError> {
+        let receipt = self.receipt.as_ref().ok_or_else(|| {
+            ProtoError::new(
+                ReasonCode::EvidenceSchema,
+                "launcher evidence: document carries no receipt",
+            )
+        })?;
+        let tag = receipt.mac.ok_or_else(|| {
+            ProtoError::new(
+                ReasonCode::EvidenceSchema,
+                "launcher evidence: receipt_mac is absent",
+            )
+        })?;
+        let body = self.receipt_body()?;
+        // `mac::verify` is the protocol's constant-time comparison; a plain `!=`
+        // on the tag bytes would leak the length of the matching prefix.
+        let tag_hex: String = tag.iter().map(|byte| format!("{byte:02x}")).collect();
+        mac::verify(receipt_key, RECEIPT_DOMAIN, &body, &tag_hex).map_err(|_| {
+            ProtoError::new(
+                ReasonCode::ReceiptMac,
+                format!(
+                    "launcher receipt: {RECEIPT_DOMAIN} tag does not match the canonical v2 body"
+                ),
+            )
+        })
+    }
+}
+
+/// Decodes launcher evidence, schema v1 or v2.
+///
+/// A v1 document decodes with `receipt: None`. A v2 document must carry the
+/// receipt key envelope and a receipt tag, or it is rejected: downgrading a v2
+/// document to v1 is never an option.
 pub fn decode_evidence(bytes: &[u8]) -> Result<Evidence, ProtoError> {
     let value = codec::parse(bytes).map_err(|error| {
         ProtoError::new(
@@ -79,10 +190,10 @@ pub fn decode_evidence(bytes: &[u8]) -> Result<Evidence, ProtoError> {
     }
     let mut fields = Fields::new(EVIDENCE_TYPE, &value)?;
     let version = expect_u32(fields.take("version")?, "version")?;
-    if version != PROTOCOL_VERSION {
+    if version != SCHEMA_V1 && version != SCHEMA_V2 {
         return fail(
             ReasonCode::EvidenceSchema,
-            format!("launcher evidence: unsupported version {version}"),
+            format!("launcher evidence: unsupported schema version {version}"),
         );
     }
     let declared = expect_str(fields.take("type")?, "type")?;
@@ -102,7 +213,7 @@ pub fn decode_evidence(bytes: &[u8]) -> Result<Evidence, ProtoError> {
             ),
         );
     }
-    let evidence = Evidence {
+    let mut evidence = Evidence {
         session_id: take_hex(&mut fields, "session_id")?,
         challenge: take_hex(&mut fields, "challenge")?,
         launcher_nonce: take_hex(&mut fields, "launcher_nonce")?,
@@ -122,7 +233,16 @@ pub fn decode_evidence(bytes: &[u8]) -> Result<Evidence, ProtoError> {
         lifecycle: decode_lifecycle(fields.take("lifecycle")?)?,
         artifacts: decode_artifacts(fields.take("artifacts")?)?,
         key_envelope: decode_key_envelope(fields.take("key_envelope")?)?,
+        receipt: None,
     };
+    if version == SCHEMA_V2 {
+        let key_envelope = decode_key_envelope(fields.take("receipt_key_envelope")?)?;
+        let mac = take_hex(&mut fields, "receipt_mac")?;
+        evidence.receipt = Some(Receipt {
+            key_envelope,
+            mac: Some(mac),
+        });
+    }
     fields.finish()?;
     Ok(evidence)
 }
@@ -287,10 +407,29 @@ impl Writer {
     }
 }
 
-/// Encodes evidence in canonical form, for the launcher and for fixtures.
-pub fn encode_evidence(evidence: &Evidence) -> Result<Vec<u8>, ProtoError> {
+fn envelope_fields(envelope: &KeyEnvelope) -> Vec<(String, Json)> {
+    vec![
+        (
+            "scheme".to_string(),
+            Json::Str(envelope.scheme().to_string()),
+        ),
+        (
+            "blob_hex".to_string(),
+            Json::Str(codec::encode_hex(envelope.blob())),
+        ),
+    ]
+}
+
+/// Renders the document for one schema version. `receipt_mac` is written only
+/// when `tag` is given, so the same function produces the authenticated body and
+/// the signed document from identical facts.
+fn render(
+    evidence: &Evidence,
+    schema: u32,
+    tag: Option<&[u8; TAG_BYTES]>,
+) -> Result<Vec<u8>, ProtoError> {
     let mut writer = Writer::new();
-    writer.integer("version", u64::from(PROTOCOL_VERSION))?;
+    writer.integer("version", u64::from(schema))?;
     writer.string("type", EVIDENCE_TYPE);
     writer.string("trust_boundary", TRUST_BOUNDARY);
     writer.hex("session_id", &evidence.session_id);
@@ -332,18 +471,40 @@ pub fn encode_evidence(evidence: &Evidence) -> Result<Vec<u8>, ProtoError> {
         })
         .collect();
     writer.array("artifacts", artifacts);
-    writer.object(
-        "key_envelope",
-        vec![
-            (
-                "scheme".to_string(),
-                Json::Str(evidence.key_envelope.scheme().to_string()),
-            ),
-            (
-                "blob_hex".to_string(),
-                Json::Str(codec::encode_hex(evidence.key_envelope.blob())),
-            ),
-        ],
-    );
+    writer.object("key_envelope", envelope_fields(&evidence.key_envelope));
+    if schema == SCHEMA_V2 {
+        let receipt = evidence.receipt.as_ref().ok_or_else(|| {
+            ProtoError::new(
+                ReasonCode::EvidenceSchema,
+                "launcher evidence: schema 2 requires a receipt",
+            )
+        })?;
+        writer.object(
+            "receipt_key_envelope",
+            envelope_fields(&receipt.key_envelope),
+        );
+        if let Some(tag) = tag {
+            writer.hex("receipt_mac", tag);
+        }
+    }
     to_canonical(&writer.finish()).map(String::into_bytes)
+}
+
+/// Encodes evidence in canonical form, for the launcher and for fixtures.
+///
+/// A document with a receipt encodes as schema v2 and must be signed first; a
+/// document without one encodes as the unchanged schema v1.
+pub fn encode_evidence(evidence: &Evidence) -> Result<Vec<u8>, ProtoError> {
+    match &evidence.receipt {
+        None => render(evidence, SCHEMA_V1, None),
+        Some(receipt) => {
+            let tag = receipt.mac.ok_or_else(|| {
+                ProtoError::new(
+                    ReasonCode::EvidenceSchema,
+                    "launcher evidence: refusing to encode an unsigned schema 2 receipt",
+                )
+            })?;
+            render(evidence, SCHEMA_V2, Some(&tag))
+        }
+    }
 }

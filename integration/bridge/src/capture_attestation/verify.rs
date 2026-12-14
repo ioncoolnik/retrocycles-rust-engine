@@ -1,6 +1,7 @@
 //! Offline verifier for one capture directory.
 //!
-//! The verifier reads `messages-v1.bin` and `launcher-evidence-v1.json`, checks
+//! The verifier reads `messages-v1.bin` and the launcher evidence (v2 receipt
+//! preferred, v1 accepted for captures written before receipts existed), checks
 //! framing, canonical form, message order, HMAC tags, identity binding, the
 //! accounting equations, the launcher receipt, and every artifact's bytes on
 //! disk. It never repairs, rewrites, or discards evidence: it reports.
@@ -30,8 +31,8 @@ use crate::capture_attestation::frames;
 use crate::capture_attestation::mac;
 use crate::capture_attestation::messages::{self, Body, ChildFinal, Hash, Ready, SessionId, Start};
 use crate::capture_attestation::{
-    EVIDENCE_FILE_NAME, MESSAGE_LOG_FILE_NAME, ProtoError, RECORDER_IDS, ReasonCode,
-    TRUST_BOUNDARY_LABEL,
+    EVIDENCE_FILE_NAME, EVIDENCE_FILE_NAME_V2, MESSAGE_LOG_FILE_NAME, ProtoError, RECORDER_IDS,
+    ReasonCode, TRUST_BOUNDARY_LABEL,
 };
 
 /// Outcome of verifying one capture.
@@ -153,6 +154,16 @@ pub struct Report {
     pub session_id: Option<String>,
     pub message_types: Vec<String>,
     pub key_scheme: Option<String>,
+    /// Schema of the evidence document that was read: `1`, `2`, or `None` when no
+    /// evidence could be read at all.
+    ///
+    /// A v1 document is verified without a launcher receipt, so a consumer that
+    /// needs the launcher-anchored binding must require `2` and a verified
+    /// [`Report::receipt`]; anything else is a downgrade.
+    pub evidence_schema: Option<u32>,
+    /// `"verified"` when the schema v2 receipt tag checked out, `"absent"` for a v1
+    /// document, `None` when the receipt could not be checked here.
+    pub receipt: Option<String>,
     pub expect_executable_sha256: Option<String>,
     pub artifacts: Vec<ArtifactCheck>,
     pub records_decoded: Option<u64>,
@@ -204,6 +215,12 @@ impl Report {
         ));
         if let Some(scheme) = &self.key_scheme {
             entries.push(("key_source".to_string(), Json::Str(scheme.clone())));
+        }
+        if let Some(schema) = self.evidence_schema {
+            entries.push(("evidence_schema".to_string(), Json::Int(i64::from(schema))));
+        }
+        if let Some(receipt) = &self.receipt {
+            entries.push(("receipt".to_string(), Json::Str(receipt.clone())));
         }
         if let Some(expected) = &self.expect_executable_sha256 {
             entries.push((
@@ -281,6 +298,14 @@ impl Report {
         out.push_str(&format!(
             "key source: {}\n",
             self.key_scheme.as_deref().unwrap_or("none")
+        ));
+        match self.evidence_schema {
+            Some(schema) => out.push_str(&format!("evidence schema: v{schema}\n")),
+            None => out.push_str("evidence schema: none\n"),
+        }
+        out.push_str(&format!(
+            "launcher receipt: {}\n",
+            self.receipt.as_deref().unwrap_or("not checked")
         ));
         let verified = self
             .artifacts
@@ -360,6 +385,8 @@ pub fn verify_capture(root: &Path, config: &VerifierConfig<'_>) -> Report {
         session_id: None,
         message_types: Vec::new(),
         key_scheme: None,
+        evidence_schema: None,
+        receipt: None,
         expect_executable_sha256: config
             .expect_executable_sha256
             .map(|hash| encode_hex(&hash)),
@@ -478,7 +505,7 @@ fn read_and_decode_messages(
 }
 
 fn read_evidence(checker: &mut Checker<'_>, report: &mut Report) -> Option<Evidence> {
-    let path = checker.root.join(EVIDENCE_FILE_NAME);
+    let path = evidence_path(checker.root);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -492,6 +519,7 @@ fn read_evidence(checker: &mut Checker<'_>, report: &mut Report) -> Option<Evide
     match evidence::decode_evidence(&bytes) {
         Ok(evidence) => {
             report.key_scheme = Some(evidence.key_envelope.scheme().to_string());
+            report.evidence_schema = Some(evidence.schema_version());
             Some(evidence)
         }
         Err(error) => {
@@ -499,6 +527,20 @@ fn read_evidence(checker: &mut Checker<'_>, report: &mut Report) -> Option<Evide
             None
         }
     }
+}
+
+/// Chooses the evidence document: v2 when it exists, otherwise the unchanged v1
+/// file.
+///
+/// A v2 document is never verified as v1: if it exists it is the one that is
+/// read, and a schema or receipt failure in it is reported rather than retried
+/// against the older file.
+fn evidence_path(root: &Path) -> PathBuf {
+    let authenticated = root.join(EVIDENCE_FILE_NAME_V2);
+    if authenticated.exists() {
+        return authenticated;
+    }
+    root.join(EVIDENCE_FILE_NAME)
 }
 
 fn check_identity(
@@ -805,6 +847,47 @@ fn verify_macs(
         ) {
             checker.reject(error);
         }
+    }
+    verify_receipt(checker, report, evidence, &key);
+}
+
+/// Checks the schema v2 receipt: its key is separate from the session key, and
+/// its tag covers the canonical v2 body with the receipt-key envelope inside.
+///
+/// A v1 document has no receipt and is left to the v1 checks it already passed;
+/// the report records `receipt: "absent"` so a consumer can see that the
+/// launcher-anchored binding is missing rather than assume it was checked.
+fn verify_receipt(
+    checker: &mut Checker<'_>,
+    report: &mut Report,
+    evidence: &Evidence,
+    session_key: &[u8; 32],
+) {
+    let Some(receipt) = &evidence.receipt else {
+        report.receipt = Some("absent".to_string());
+        return;
+    };
+    let receipt_key = match receipt
+        .key_envelope
+        .unprotect(checker.config.key_unprotector)
+    {
+        Ok(key) => key,
+        Err(error) => {
+            checker.incomplete(error.code(), error.detail().to_string());
+            return;
+        }
+    };
+    if &receipt_key == session_key {
+        checker.reject_code(
+            ReasonCode::EvidenceMismatch,
+            "launcher receipt: the receipt key is the session key, so the receipt proves nothing \
+             the child could not forge",
+        );
+        return;
+    }
+    match evidence.verify_receipt(&receipt_key) {
+        Ok(()) => report.receipt = Some("verified".to_string()),
+        Err(error) => checker.reject(error),
     }
 }
 

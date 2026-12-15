@@ -1105,3 +1105,74 @@ end-to-end episode identity against the Python path, Windows acceptance.
 ### Windows acceptance
 
 Still has not occurred anywhere; every number above is Linux-only.
+
+## 2026-12-15 — Seed-404 configuration fix, Rust inference phase 2 (seat on the decision path)
+
+### Seed 404: the first run was not comparable, and that is preserved as recorded
+
+`runs/ppo-varied-v1/seed404` completed 400,000 steps and validation-only
+selection, but its checkpoint declares a 97-value observation space: the run was
+launched without `--opponent-slots 4`, so it trained on the core block only.
+Every competitive seed (42/77/101/202/303) uses the 121-value layout, so that
+checkpoint cannot be evaluated against seed 101 "under identical settings" at
+all — SB3 would reject the width. The completed run and its metrics are kept
+untouched as an experiment of its own; seed 404 was then trained again with the
+competitive recipe (`--opponents varied --opponent-slots 4`, 400k steps,
+checkpoints every 50k, validation-only selection on 8001-8010), output in
+`runs/ppo-varied-v2`.
+
+### Rust inference integration, phase 2
+
+- `integration/bridge/src/learned_observation.rs` — the ABI-v2 → 121-value
+  encoder, a port of `arena_env.encode_observation` (f64 intermediates, one
+  narrowing to f32, stable distance sorts, dead seats as full-distance slots).
+  Parity is proven against real frames, not synthetic ones:
+  `capture_encoding_fixtures.py` captures 12 native frames (6 seeded configs:
+  2/3/4/5 cycles at arena 60 and 100) with planner opponents laying trail, and
+  the Rust test replays them bit for bit (`to_bits()` equality on all 121
+  values). A slot-count test proves the core prefix does not depend on
+  `opponent_slots`.
+- `integration/bridge/src/learned_seat.rs` — the decision path. `Seat::open`
+  parses the RCW1 blob, `decide` encodes and runs the forward pass, and every
+  failure hands the decision to the deterministic planner: load failure, ABI
+  mismatch, no local player, degenerate heading, non-finite observation, width
+  mismatch, and — new — a non-finite logit, which previously would have read as
+  action 0 because `NaN > -inf` is false. Modes are `planner`, `learned` and
+  `auto`, switchable at runtime; enabling `learned` on a seat without weights is
+  refused and leaves the seat steering. C surface: `arena_learned_seat_open`,
+  `_decide`, `_stats`, `_set_mode`, `_close` (sizes asserted at compile time).
+- `integration/ml/learned_seat_policy.py` — the host binding a game client would
+  use; `integration/ml/test_learned_seat.py` — the end-to-end suite.
+
+Measured (Linux, this box):
+
+| measurement | value |
+|---|---|
+| Rust decision, release, 132 walls / 2 players | 15.3 µs |
+| Rust decision, debug, same frame | 223.8 µs |
+| Python host decision, release lib, real episode (136 walls) | 103 µs p50, 160 µs p95, 183 µs p99 |
+| model footprint | 48,672 bytes (12,163 f32) |
+| peak process RSS growth over a 120-decision episode | 9.8 MiB (simulator + host buffers dominate) |
+
+Identity: the seat's turn equals `PPO.predict`'s on every frame of six lock-step
+episodes (seeds 9301-9303 × 2 and 5 cycles), and `planner` mode reproduces the
+Python `C01PlannerPolicy` turns on whole episodes.
+
+One correction worth recording: the first version of the seat mapped action 1 to
+a left turn of +1, but `arena_env.ACTION_TO_TURN` is (straight, -1, +1). The
+lock-step test caught it immediately; the runtime Rust test could not, because
+it only asserted `turn == ACTION_TURNS[action]`.
+
+### Engine nondeterminism found while building the identity test
+
+Two identical SB3-driven episodes of the same seed and cycle count ended in
+different states (9301/5: 151 steps, hash ...71613 vs ...7346), and the same
+happens with the deterministic planner driving every seat: 4 of 16
+(cycle-count, seed) pairs in one process differed between their first and second
+run. Later runs of a configuration then agree exactly (6 consecutive 9303/2 runs
+identical, including after a 2 s pre-sleep), so this is a per-configuration
+warm-up effect inside the headless engine, not wall-clock sensitivity. Tests and
+evaluations here assert decision equality frame by frame, and trajectory
+equality only after a warm-up episode. Any evaluation that plays a configuration
+once per process carries that variance.
+

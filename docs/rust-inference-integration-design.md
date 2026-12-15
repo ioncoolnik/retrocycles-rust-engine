@@ -1,7 +1,42 @@
 # Rust inference integration design (learned policy inside the game)
 
-Status: design, phase 1 not yet implemented. Nothing here changes game behaviour
-until the integration lands behind a build feature.
+Status: phases 1 and 2 are implemented. `learned_observation.rs` encodes an
+ABI-v2 frame into the 121-value vector, `learned_policy.rs` runs the RCW1
+forward pass, and `learned_seat.rs` exposes the seat a host steers a cycle
+with (`arena_learned_*`). A seat defaults to the deterministic planner; nothing
+changes game behaviour unless a host opens one in `learned` or `auto` mode, so
+the planner-only path stays exactly as it was.
+
+## Implemented surface (phase 2)
+
+- `arena_learned_seat_open(blob, len, config, &seat)` — `config.mode` is
+  `0 planner`, `1 learned`, `2 auto`. `learned` refuses to open without usable
+  weights (`ARENA_LEARNED_NO_MODEL`); `auto` opens and steers with the planner
+  until a valid blob is supplied.
+- `arena_learned_seat_decide(seat, observation, simulation_time, &decision)` —
+  one turn per call. `decision.source` says whether the learned policy (2) or
+  the planner (1) produced it and `decision.reason` carries the fallback code.
+- `arena_learned_seat_stats(seat, &stats)` — decisions, learned, planner,
+  encode/inference/load failures and the last fallback reason.
+- `arena_learned_seat_set_mode(seat, mode)` — runtime switch. Flipping a live
+  seat between modes is allowed (`learned` is refused when the seat holds no
+  weights, leaving the mode unchanged).
+- `arena_learned_seat_close(seat)`.
+
+Measured on this Linux box (release cdylib unless stated): a decision costs
+15.3 µs of Rust at 132 walls / 2 players (debug build: 224 µs), which is inside
+the 25 µs budget above. The Python host pays 103 µs p50 / 160 µs p95 because it
+marshals the frame through ctypes first; the engine calls the ABI directly and
+does not pay that. The model itself is 48,672 bytes (12,163 `f32` weights); the
+measured peak process RSS growth over a 120-decision episode was 9.8 MiB,
+dominated by the simulator and host buffers rather than the weights.
+
+Identity: the Rust encoder reproduces `arena_env.encode_observation` bit for
+bit on 12 captured native frames, and the Rust seat returns the same turn as
+`PPO.predict` on every frame of six lock-step episodes (seeds 9301-9303 at 2
+and 5 cycles). `planner` mode returns the same turns as the Python
+`C01PlannerPolicy` binding on whole episodes.
+
 
 ## Goal
 
@@ -90,14 +125,16 @@ Parity is enforced by a golden-vector test instead of a shared runtime.
 
 The deterministic Rust planner stays the shipped safety net:
 
-1. Blob missing or corrupt at startup -> planner-only seat.
+1. Blob missing or corrupt at startup -> planner-only seat in `auto`, refused in
+   `learned`.
 2. Any non-finite value in the observation encoding -> planner for that decision
-   (per-decision, logged at most once per second to avoid log spam).
-3. Observation outside the trained envelope (opponent slots requested but not
-   provisioned, i.e. dim mismatch) -> planner-only seat for the match.
-4. No runtime preference switching: the operator chooses the mode at startup
-   (`learned`, `planner`, `auto` = learned with automatic planner fallback);
-   `auto` is the default.
+   (counted in `encode_failures`).
+3. A forward pass that produces a non-finite logit -> planner for that decision
+   (counted in `inference_failures`); it must not silently read as action 0.
+4. Observation width mismatch for these weights -> planner for that decision.
+5. Mode switching at runtime is allowed (a host may enable or disable the model
+   between decisions); enabling `learned` on a seat without weights is refused
+   and leaves the seat steering.
 
 ## Parity and acceptance tests
 
@@ -117,3 +154,23 @@ Phase 1 ships the learned seat as an alternative, not a replacement: the
 hybrid/arbitration layer stays out until component profiling shows a win (the
 current hybrid veto adds 55-58 µs and no measured wins). The planner remains
 available as the zero-dependency fallback forever.
+
+## Known limits (what is not done)
+
+- No in-engine call site yet. The Armagetron AI hook (`arena_ai_decide`) carries
+  a small sensor snapshot (self position, three sensors, nearby players), not an
+  ABI-v2 frame, so the learned seat cannot be fed from it as it stands. The seat
+  is exercised through the host loop the headless simulator provides
+  (`learned_seat_policy.py` calls the same ABI the engine would). Handing the
+  engine's ABI-v2 observation to the seat is a C++ change in the engine seam
+  that has not been made.
+- Engine warm-up: the first episode of a given configuration inside a process
+  does not reproduce later runs of the same configuration, even with the
+  deterministic planner driving every seat (observed on seeds 9301-9304 at 2-5
+  cycles; later runs of the same configuration then agree exactly). Decision
+  identity is therefore asserted frame by frame, and trajectory identity after
+  one warm-up episode. Any evaluation that plays a configuration once per
+  process inherits that variance.
+- Windows runtime acceptance has still not happened; every number here is from
+  Linux.
+

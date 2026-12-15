@@ -228,6 +228,42 @@ try {
         $staticlib = Join-Path $tree 'target/i686-pc-windows-gnu/release/libretrocycles_arena_bridge.a'
         if (!(Test-Path $staticlib)) { Record-Step 'cargo-build' 'FAIL' "missing $staticlib" }
         Record-Step 'cargo-build' 'PASS' (Get-FileHash $staticlib -Algorithm SHA256).Hash
+
+        # Learned-seat path: encoder parity against captured frames, RCW1 forward
+        # pass, planner fallback, failure modes, mode switch and the decision-cost
+        # measurement. These tests do not need the simulator, so they run here too.
+        cargo test -p retrocycles-arena-bridge --lib --release learned_observation 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'learned-encoder-test.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'learned-encoder-test' 'FAIL' "exit $LASTEXITCODE" }
+        $encoderLine = (Select-String -Path (Join-Path $logDir 'learned-encoder-test.txt') -Pattern 'test result: ok').Line |
+            Select-Object -First 1
+        Record-Step 'learned-encoder-test' 'PASS' $encoderLine
+
+        cargo test -p retrocycles-arena-bridge --lib --release learned_seat -- --nocapture 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'learned-seat-test.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'learned-seat-test' 'FAIL' "exit $LASTEXITCODE" }
+        $seatLine = (Select-String -Path (Join-Path $logDir 'learned-seat-test.txt') -Pattern 'test result: ok').Line |
+            Select-Object -First 1
+        $costLine = (Select-String -Path (Join-Path $logDir 'learned-seat-test.txt') -Pattern 'learned decision:').Line |
+            Select-Object -First 1
+        Record-Step 'learned-seat-test' 'PASS' "$seatLine; $costLine"
+
+        # Python seat suite (lock-step identity against SB3, live mode switching on
+        # real episodes) needs the headless simulator library and the ML venv.
+        if ($env:C01_SIM_LIB -and (Test-Path $env:C01_SIM_LIB) -and (Get-Command python -ErrorAction SilentlyContinue)) {
+            Push-Location (Join-Path $tree 'integration/ml')
+            try {
+                $env:C01_BRIDGE_LIB = $staticlib
+                python -m pytest test_learned_seat.py -q -p no:cacheprovider 2>&1 |
+                    Tee-Object -FilePath (Join-Path $logDir 'learned-seat-python.txt')
+                if ($LASTEXITCODE -ne 0) { Record-Step 'learned-seat-python' 'FAIL' "exit $LASTEXITCODE" }
+                $pyLine = (Select-String -Path (Join-Path $logDir 'learned-seat-python.txt') -Pattern '\d+ passed').Line |
+                    Select-Object -First 1
+                Record-Step 'learned-seat-python' 'PASS' $pyLine
+            } finally { Pop-Location }
+        } else {
+            Record-Step 'learned-seat-python' 'NOT TESTED' 'C01_SIM_LIB or python absent; Rust-side seat tests above are the covered part'
+        }
     } finally { Pop-Location }
 
     # ---------------------------------------------------- step 5: C++ window/gate test (host-side)

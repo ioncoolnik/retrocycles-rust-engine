@@ -1,0 +1,22 @@
+{
+  "source": "test_learned_seat.py::test_decision_latency_and_memory_on_real_frames",
+  "decisions": 120,
+  "walls_max": 136,
+  "us_p50": 111.36,
+  "us_p95": 157.36,
+  "us_p99": 171.98,
+  "us_max": 182.23,
+  "us_mean": 116.29,
+  "rss_delta_kib": 0,
+  "library": "/tmp/rc05-target/release/libretrocycles_arena_bridge.so",
+  "seat_stats": {
+    "decisions": 120,
+    "learned": 120,
+    "planner": 0,
+    "encode_failures": 0,
+    "inference_failures": 0,
+    "load_failures": 0,
+    "last_fallback": "none",
+    "mode": 1
+  }
+}

@@ -29,6 +29,7 @@ pub enum PolicyError {
     TrailingBytes { extra: usize },
     NonFiniteWeight,
     NonFiniteObservation,
+    NonFiniteOutput,
     WrongObservationDim { got: usize },
 }
 
@@ -47,6 +48,7 @@ impl fmt::Display for PolicyError {
             Self::TrailingBytes { extra } => write!(f, "{extra} trailing bytes after the tensors"),
             Self::NonFiniteWeight => write!(f, "weight tensors contain a non-finite value"),
             Self::NonFiniteObservation => write!(f, "observation contains a non-finite value"),
+            Self::NonFiniteOutput => write!(f, "forward pass produced a non-finite logit"),
             Self::WrongObservationDim { got } => {
                 write!(
                     f,
@@ -174,7 +176,12 @@ impl LearnedPolicy {
         }
         let mut best_action = 0usize;
         let mut best_logit = f32::NEG_INFINITY;
-        for (a, logit) in self.logits(&h2).into_iter().enumerate() {
+        let logits = self.logits(&h2);
+        if logits.iter().any(|logit| !logit.is_finite()) {
+            // A divergent forward pass must not silently read as action 0.
+            return Err(PolicyError::NonFiniteOutput);
+        }
+        for (a, logit) in logits.into_iter().enumerate() {
             // Strictly greater keeps numpy's lowest-index tie-break.
             if logit > best_logit {
                 best_logit = logit;

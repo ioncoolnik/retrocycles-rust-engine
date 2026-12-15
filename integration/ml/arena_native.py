@@ -283,6 +283,14 @@ class NativeSim:
         count = min(int(total.value), C01_SIM_MAX_WALLS)
         return np.ctypeslib.as_array(self._wall_buffer)[:count], int(total.value)
 
+    def wall_pointer(self) -> int:
+        """Address of the wall buffer filled by the last :meth:`walls` call.
+
+        The buffer is a contiguous ``ArenaWallSegment`` array, which is exactly
+        the pointer an ``ArenaObservation`` carries.
+        """
+        return ctypes.addressof(self._wall_buffer)
+
     def state_hash(self) -> int:
         return int(self._lib.c01_sim_state_hash(self._handle))
 

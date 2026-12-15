@@ -7,6 +7,11 @@ where a test explicitly asserts the build is absent from a source checkout.
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -41,6 +46,38 @@ def _hash_series(sim: NativeSim, steps: int, actions=None) -> list[int]:
         sim.step(_actions(sim.config.cycle_count, action))
         series.append(sim.state_hash())
     return series
+
+
+_EPISODE_SCRIPT = """
+import json
+import arena_env
+from arena_native import NativeSim, SimConfig
+
+sim = NativeSim(SimConfig(cycle_count=%(cycles)d), seed=%(seed)d)
+series = []
+with sim:
+    for step in range(%(steps)d):
+        action = arena_env.TURN_LEFT if step %% 3 == 0 else 0
+        sim.step([action] * sim.config.cycle_count)
+        series.append(sim.state_hash())
+    time = sim.snapshot.time
+print("EPISODE " + json.dumps({"hashes": series, "time": time}))
+"""
+
+
+def _hash_series_in_a_fresh_process(steps: int, cycles: int, seed: int) -> dict:
+    """Runs one whole episode in its own process and returns its hash series."""
+    script = _EPISODE_SCRIPT % {"steps": steps, "cycles": cycles, "seed": seed}
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=os.path.dirname(os.path.abspath(__file__)),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    report = [line for line in completed.stdout.splitlines() if line.startswith("EPISODE ")]
+    assert report, completed.stdout + completed.stderr
+    return json.loads(report[-1][len("EPISODE "):])
 
 
 # --- lifecycle and creation ------------------------------------------------
@@ -86,6 +123,20 @@ def test_close_is_idempotent():
     sim = _sim(cycles=2)
     sim.close()
     sim.close()
+
+
+def test_a_second_simulator_takes_over_the_process_world():
+    """The ABI keeps one engine world per process; a newer simulator owns it."""
+    first = _sim(cycles=2)
+    second = _sim(cycles=2)
+    try:
+        with pytest.raises(NativeSimError, match="taken over"):
+            first.step(_actions(2))
+        second.step(_actions(2))
+        assert second.snapshot.frame == 1
+    finally:
+        second.close()
+        first.close()
 
 
 def test_invalid_configuration_is_rejected():
@@ -184,16 +235,15 @@ def test_turning_into_a_dead_end_kills_the_cycle():
 
 
 def test_same_seed_and_actions_reproduce_exactly():
-    first = _sim(cycles=2)
-    second = _sim(cycles=2)
-    try:
-        a = _hash_series(first, steps=12, actions=lambda step: arena_env.TURN_LEFT if step % 3 == 0 else 0)
-        b = _hash_series(second, steps=12, actions=lambda step: arena_env.TURN_LEFT if step % 3 == 0 else 0)
-        assert a == b
-        assert first.snapshot.time == pytest.approx(second.snapshot.time)
-    finally:
-        first.close()
-        second.close()
+    """The same seed and actions replay identically in two independent runs.
+
+    The ABI holds one engine world per process (the team registry and the rim
+    wall list are engine globals), so the two runs happen in separate processes.
+    """
+    first = _hash_series_in_a_fresh_process(steps=12, cycles=2, seed=1)
+    second = _hash_series_in_a_fresh_process(steps=12, cycles=2, seed=1)
+    assert first["hashes"] == second["hashes"]
+    assert first["time"] == pytest.approx(second["time"])
 
 
 def test_seeds_reproduce_their_episode():

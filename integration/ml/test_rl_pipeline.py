@@ -177,3 +177,62 @@ def test_variadic_training_env_samples_opponent_counts():
         assert seen == {2, 3, 4}, f"sampling missed counts: {sorted(seen)}"
     finally:
         env.close()
+
+
+def test_export_weights_rcw1_roundtrip(tmp_path):
+    """RCW1 blob replays greedy argmax actions identically to SB3 predict."""
+    pytest.importorskip("stable_baselines3")
+    import struct
+
+    import numpy as np
+    import torch
+    from stable_baselines3 import PPO
+    from torch import nn
+
+    import export_weights
+
+    # A tiny but real PPO instance: same shared 64-64 tanh body and 3-action
+    # head as the competitive checkpoints, trained one gradient step on noise
+    # so the weights are non-trivial.
+    import gymnasium as gym
+    import stable_baselines3 as sb3
+
+    class _FakeEnv(gym.Env):
+        observation_space = gym.spaces.Box(-1.0, 1.0, (121,), np.float32)
+        action_space = gym.spaces.Discrete(3)
+
+        def reset(self, *, seed=None, options=None):
+            return np.zeros(121, np.float32), {}
+
+        def step(self, action):
+            return np.zeros(121, np.float32), 0.0, True, False, {}
+
+    model = sb3.PPO("MlpPolicy", _FakeEnv(), policy_kwargs={"net_arch": [64, 64]},
+                    seed=1, n_steps=8, batch_size=8)
+    model.learn(total_timesteps=8)
+
+    tensors = export_weights.policy_tensors(model)
+    blob = export_weights.serialize(tensors)
+    magic = blob[:4]
+    ver, obs, hid, act = struct.unpack("<IIII", blob[4:20])
+    assert magic == export_weights.MAGIC and ver == export_weights.FORMAT_VERSION
+    assert (obs, hid, act) == (121, 64, 3)
+    assert len(blob) == 20 + 4 * (121 * 64 + 64 + 64 * 64 + 64 + 64 * 3 + 3)
+
+    off = 20
+    arrs = {}
+    for name, shape in [("w1", (obs, hid)), ("b1", (hid,)), ("w2", (hid, hid)),
+                        ("b2", (hid,)), ("w3", (hid, act)), ("b3", (act,))]:
+        n = int(np.prod(shape))
+        arrs[name] = np.frombuffer(blob, dtype="<f4", count=n, offset=off).reshape(shape)
+        off += 4 * n
+    assert off == len(blob)
+
+    for _ in range(25):
+        x = np.random.default_rng(0).uniform(-1, 1, obs).astype(np.float32)
+        h = np.tanh(x @ arrs["w1"] + arrs["b1"])
+        h = np.tanh(h @ arrs["w2"] + arrs["b2"])
+        logits = h @ arrs["w3"] + arrs["b3"]
+        with torch.no_grad():
+            ref, _ = model.predict(x, deterministic=True)
+        assert int(np.argmax(logits)) == int(ref)

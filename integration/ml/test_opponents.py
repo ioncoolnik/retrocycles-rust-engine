@@ -160,3 +160,25 @@ def test_hybrid_defers_to_the_planner_when_no_action_is_risky():
         assert hybrid.overrides == 0
     finally:
         sim.close()
+
+
+def test_varied_opponent_set_draws_reproducible_balanced_mixtures():
+    """Varied episodes draw per-episode seat styles reproducibly from the pool."""
+    from collections import Counter
+
+    from opponents import VARIED_POOL, OpponentSet
+
+    first = OpponentSet("varied", seats=4, seed=9101)
+    again = OpponentSet("varied", seats=4, seed=9101)
+    assert first.names == again.names
+    assert all(name in VARIED_POOL for name in first.names)
+
+    counts = Counter()
+    for seed in range(400):
+        counts.update(OpponentSet("varied", seats=5, seed=seed).names)
+    total = sum(counts.values())
+    assert total == 400 * 5
+    # Balanced within chance: no style takes under 15% or over 35% of seats.
+    for style in VARIED_POOL:
+        share = counts[style] / total
+        assert 0.15 <= share <= 0.35, (style, share)

@@ -36,7 +36,14 @@ MIXED_STYLES = ("avoider", "circler", "avoider", "random", "avoider", "circler")
 #: ``--opponents competitive`` so training samples real planner behaviour.
 COMPETITIVE_STYLES = ("planner", "avoider", "circler", "planner", "random", "avoider")
 
-_NAMED = ("straight", "random", "circler", "avoider", "mixed", "competitive", "planner")
+#: Pool each seat draws its style from in a ``varied`` episode. Unlike the fixed
+#: seat orders above, the per-episode draw changes the opponent mixture itself,
+#: so training meets combinations (three planners, all avoiders, ...) that no
+#: single arrangement contains.
+VARIED_POOL = ("planner", "avoider", "circler", "random")
+
+_NAMED = ("straight", "random", "circler", "avoider", "mixed", "competitive", "planner",
+          "varied")
 
 
 class OpponentSet:
@@ -61,12 +68,23 @@ class OpponentSet:
             self.names = tuple(
                 COMPETITIVE_STYLES[i % len(COMPETITIVE_STYLES)] for i in range(self.seats)
             )
+        elif style == "varied":
+            # Placeholder until reset() draws the per-episode mixture from the
+            # seed; kept non-empty so a half-built set never indexes out of range.
+            self.names = tuple("avoider" for _ in range(self.seats))
+            self.reset(seed)
+            return
         else:
             self.names = tuple([style] * self.seats)
         self.reset(seed)
 
     def reset(self, seed: int) -> None:
         self.seed = int(seed)
+        if self.style == "varied":
+            pool_rng = np.random.default_rng(self.seed * 104729 + 11)
+            self.names = tuple(
+                VARIED_POOL[int(pool_rng.integers(len(VARIED_POOL)))] for _ in range(self.seats)
+            )
         rngs = [np.random.default_rng(self.seed * 7919 + index) for index in range(self.seats)]
         self._rng = rngs
         self._period = [int(r.integers(8, 22)) for r in rngs]

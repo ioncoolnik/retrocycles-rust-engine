@@ -1003,3 +1003,105 @@ Artifact: `integration/ml/artifacts/five-seed-test-report.json`. Selection files
   internal evaluations on the earlier development seeds 9001–9005; they were re-selected
   and evaluated under the same protocol as the other three.
 - No Windows runtime acceptance has occurred; this milestone is Linux-only.
+
+## 2026-12-15 — Seed-difference analysis, fresh holdout, Rust inference phase 1
+
+Base: published `086714b3` (local `cf06d99`). All runs in `integration/ml`,
+simulator `1d1f609066f1` unless noted.
+
+### Why seeds 101 and 202 win (learning curves, not selection)
+
+Uniform validation selection (seeds 8001–8010) can only pick what a run's curve
+produces. The curves show two failure modes the selection cannot fix:
+
+| seed | 50k | 100k | 150k | 200k | 250k | 300k | 350k | 400k | chosen |
+|---|---|---|---|---|---|---|---|---|---|
+| 42  | 0.07 | 0.40 | **0.72** | 0.68 | 0.65 | 0.68 | 0.68 | 0.72 | 150k |
+| 77  | 0.35 | **0.60** | 0.53 | 0.40 | 0.38 | 0.42 | 0.47 | 0.42 | 100k |
+| 101 | 0.33 | 0.47 | 0.78 | 0.80 | 0.55 | **0.88** | 0.70 | 0.78 | 300k |
+| 202 | 0.38 | 0.65 | 0.70 | 0.72 | 0.70 | 0.72 | **0.80** | 0.80 | 400k |
+| 303 | 0.38 | 0.50 | 0.42 | 0.45 | 0.33 | 0.42 | 0.42 | 0.50 | final |
+
+(val = validation duel win rate; cells from `selection-rerank.json`.)
+
+- Seeds 101/202 keep improving to 0.80–0.88 late in training; 202 was the only
+  run whose best was the final checkpoint.
+- Seed 77 peaked at 100k (0.60) then decayed — its late checkpoints collapse;
+  seed 303 never left a ~0.45 plateau.
+- A recipe diff of seed 42 vs 101 metadata shows identical hyperparameters; the
+  only differences are the code commit (90f0195 vs 3faf083) and wall time. The
+  gap is optimization luck (early-game survival emerges or it does not), not a
+  config change.
+- Behaviour probe (chosen checkpoints, dev seeds 9001–9005, 5 cycles, planner
+  opponents): every episode is either an early death (108–135 steps, territory
+  < ~110) or a win with high territory. Strong seeds win the opening, not the
+  endgame.
+
+### Strategy behind strong five-cycle performance
+
+The strong checkpoints' edge is opening survival: on dev seeds, seed 101 died
+early in 0/5 episodes while 303 died early in 5/5, and both win in the same
+territory-heavy style once past the opening. There is no separate "five-cycle
+strategy" to distill — the same policy plays all counts, and five cycles only
+exposes opening frailty more often (four planners, more early contact points).
+
+### Fresh held-out evaluation (one pass, seeds 9301–9320)
+
+New block, disjoint from training, validation (8001–8010), development
+(9001–9005) and the test set (9201–9220). Evaluated exactly once by
+`eval_fresh_holdout.py`; no tuning before or after. Win % / mean survival
+steps, planner opponents, 4 slots:
+
+| policy | 2 cyc | 3 cyc | 4 cyc | 5 cyc |
+|---|---|---|---|---|
+| random   | 45/116 | 25/123 | 25/116 | 15/123 |
+| planner  | 50/116 | 35/115 | 25/118 | 20/126 |
+| seed 42  | 90/126 | 45/134 | 70/128 | 35/133 |
+| seed 77  | 75/124 | 65/126 | 35/124 | 25/129 |
+| seed 101 | 100/128 | 85/134 | 80/125 | **65/144** |
+| seed 202 | 100/128 | 70/134 | 60/125 | 35/139 |
+| seed 303 | 85/124 | 70/129 | 50/124 | 35/132 |
+
+The seed ordering (101 > 202 > 42 > 303 > 77 at count 5) reproduces the
+published test-split ordering: the five-cycle result is not a 9201–9220
+artifact. Seed 101 beats the planner by 45 points at five cycles with +18
+survival steps. Artifact: `artifacts/fresh-holdout-report.json`.
+
+### Varied-mixture training (in progress)
+
+`opponents.py` gains a `varied` style: each seat draws independently from
+{planner, avoider, circler, random} per episode (seeded, reproducible, balanced
+within chance over a 2000-episode check). Unlike the fixed seat orders, the
+mixture itself varies, so training meets combinations (three planners, all
+avoiders) no fixed arrangement contains — the candidate fix for opening frailty
+against dense planner fields. Training run: seed 404, 400k steps
+(`runs/ppo-varied-v1/seed404`), same recipe and validation-only selection.
+
+### Rust inference integration, phase 1 (designed + loader proven)
+
+Design: `docs/rust-inference-integration-design.md`. Key decisions: no ONNX
+Runtime (the checkpoint is a 64-64 tanh MLP over 121 inputs — 8k MACs; weights
+ship as a versioned binary blob), greedy argmax with numpy's lowest-index
+tie-break for exact parity with `model.predict(deterministic=True)`, planner
+fallback on any parse/shape/finite-check failure, `auto` mode default.
+
+Implemented and proven:
+
+- `integration/ml/export_weights.py` — SB3 checkpoint → RCW1 blob
+  (`integration/ml/artifacts/policy-seed101-rcw1.bin`, 48,672 bytes) +
+  golden-vector file (300 real observations with greedy actions).
+- `integration/bridge/src/learned_policy.rs` — parser (magic, version, shape,
+  finiteness, no trailing bytes) and forward pass. 5 tests pass, including the
+  golden-vector replay from the real seed-101 checkpoint and a tie-break test.
+- Round-trip check (Python, 300/300 vectors): manual forward pass on the blob's
+  weights == `model.predict` == golden action, zero mismatches.
+- pytest coverage: `test_export_weights_rcw1_roundtrip`,
+  `test_varied_opponent_set_draws_reproducible_balanced_mixtures`.
+
+Not yet done (phase 2): observation encoder in Rust (the 24 non-core feature
+values), host wiring behind a feature flag, latency gate on release builds,
+end-to-end episode identity against the Python path, Windows acceptance.
+
+### Windows acceptance
+
+Still has not occurred anywhere; every number above is Linux-only.

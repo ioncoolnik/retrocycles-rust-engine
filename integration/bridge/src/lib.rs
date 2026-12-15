@@ -15,6 +15,7 @@ pub mod capture_attestation;
 pub mod dataset;
 pub mod event_identity;
 pub mod free_space;
+pub mod learned_policy;
 pub mod native_event_stream;
 pub mod observation;
 pub mod opponent_input;

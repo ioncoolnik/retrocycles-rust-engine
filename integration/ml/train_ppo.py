@@ -272,6 +272,9 @@ def train_one(args: argparse.Namespace, seed: int, out: Path) -> dict:
         "opponent_styles": (
             None if args.opponents in ("passive", "none", "straight")
             else list(__import__("opponents").MIXED_STYLES)
+            if args.opponents == "mixed"
+            else list(__import__("opponents").VARIED_POOL) if args.opponents == "varied"
+            else list(__import__("opponents").COMPETITIVE_STYLES)
         ),
         "reward": {
             "survival": getattr(arena_env, "SURVIVAL_REWARD", 0.01),

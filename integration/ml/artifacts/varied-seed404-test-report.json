@@ -1,0 +1,1448 @@
+{
+  "seeds": [
+    9201,
+    9202,
+    9203,
+    9204,
+    9205,
+    9206,
+    9207,
+    9208,
+    9209,
+    9210,
+    9211,
+    9212,
+    9213,
+    9214,
+    9215,
+    9216,
+    9217,
+    9218,
+    9219,
+    9220
+  ],
+  "opponents": "planner",
+  "opponent_slots": 4,
+  "arbitration_margin": 0.15,
+  "scorer": "artifacts/hybrid-competitive/risk-scorer.pt",
+  "runs": {
+    "404": {
+      "model": "runs/ppo-varied-v2/best-model.zip",
+      "counts": {
+        "2": {
+          "policies": {
+            "random": {
+              "win_rate": 0.45,
+              "win_rate_ci": [
+                0.2582,
+                0.6579
+              ],
+              "mean_steps": 114.05,
+              "mean_steps_ci": [
+                111.4,
+                117.4
+              ],
+              "mean_territory": 50.7,
+              "mean_territory_share": 0.0448,
+              "mean_reward": 0.81,
+              "mean_decision_us": 6.69,
+              "death_rate": 0.55,
+              "truncation_rate": 0.0
+            },
+            "planner": {
+              "win_rate": 0.5,
+              "win_rate_ci": [
+                0.2993,
+                0.7007
+              ],
+              "mean_steps": 115.0,
+              "mean_steps_ci": [
+                114.1,
+                115.8
+              ],
+              "mean_territory": 73.4,
+              "mean_territory_share": 0.064,
+              "mean_reward": 0.895,
+              "mean_decision_us": 14.36,
+              "death_rate": 0.5,
+              "truncation_rate": 0.0
+            },
+            "learned": {
+              "win_rate": 0.95,
+              "win_rate_ci": [
+                0.7639,
+                0.9911
+              ],
+              "mean_steps": 127.25,
+              "mean_steps_ci": [
+                121.65,
+                132.85
+              ],
+              "mean_territory": 137.4,
+              "mean_territory_share": 0.1108,
+              "mean_reward": 1.697,
+              "mean_decision_us": 231.76,
+              "death_rate": 0.05,
+              "truncation_rate": 0.0
+            },
+            "arbitrator": {
+              "win_rate": 0.75,
+              "win_rate_ci": [
+                0.5313,
+                0.8881
+              ],
+              "mean_steps": 122.6,
+              "mean_steps_ci": [
+                117.45,
+                128.3
+              ],
+              "mean_territory": 160.2,
+              "mean_territory_share": 0.1251,
+              "mean_reward": 1.3485,
+              "mean_decision_us": 305.3,
+              "death_rate": 0.25,
+              "truncation_rate": 0.0
+            }
+          },
+          "arbitration": {
+            "replacements": 4,
+            "decisions": 2452
+          },
+          "paired": {
+            "learned_minus_planner_steps": {
+              "mean": 12.25,
+              "ci": [
+                6.75,
+                17.75
+              ],
+              "seeds": 20
+            },
+            "learned_minus_planner_wins": {
+              "mean": 0.45,
+              "ci": [
+                0.2,
+                0.7
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_learned_steps": {
+              "mean": -4.65,
+              "ci": [
+                -8.951,
+                -1.1
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_planner_steps": {
+              "mean": 7.6,
+              "ci": [
+                2.649,
+                13.2
+              ],
+              "seeds": 20
+            }
+          }
+        },
+        "3": {
+          "policies": {
+            "random": {
+              "win_rate": 0.2,
+              "win_rate_ci": [
+                0.0807,
+                0.416
+              ],
+              "mean_steps": 123.4,
+              "mean_steps_ci": [
+                118.35,
+                129.05
+              ],
+              "mean_territory": 75.0,
+              "mean_territory_share": 0.0594,
+              "mean_reward": 0.526,
+              "mean_decision_us": 7.16,
+              "death_rate": 0.8,
+              "truncation_rate": 0.0
+            },
+            "planner": {
+              "win_rate": 0.3,
+              "win_rate_ci": [
+                0.1455,
+                0.519
+              ],
+              "mean_steps": 114.25,
+              "mean_steps_ci": [
+                112.95,
+                115.5
+              ],
+              "mean_territory": 74.3,
+              "mean_territory_share": 0.0593,
+              "mean_reward": 0.5855,
+              "mean_decision_us": 12.91,
+              "death_rate": 0.7,
+              "truncation_rate": 0.0
+            },
+            "learned": {
+              "win_rate": 0.65,
+              "win_rate_ci": [
+                0.4329,
+                0.8188
+              ],
+              "mean_steps": 126.4,
+              "mean_steps_ci": [
+                123.0,
+                130.051
+              ],
+              "mean_territory": 156.7,
+              "mean_territory_share": 0.1205,
+              "mean_reward": 1.2355,
+              "mean_decision_us": 246.78,
+              "death_rate": 0.35,
+              "truncation_rate": 0.0
+            },
+            "arbitrator": {
+              "win_rate": 0.65,
+              "win_rate_ci": [
+                0.4329,
+                0.8188
+              ],
+              "mean_steps": 126.4,
+              "mean_steps_ci": [
+                123.0,
+                130.051
+              ],
+              "mean_territory": 156.7,
+              "mean_territory_share": 0.1205,
+              "mean_reward": 1.2355,
+              "mean_decision_us": 306.75,
+              "death_rate": 0.35,
+              "truncation_rate": 0.0
+            }
+          },
+          "arbitration": {
+            "replacements": 8,
+            "decisions": 2528
+          },
+          "paired": {
+            "learned_minus_planner_steps": {
+              "mean": 12.15,
+              "ci": [
+                8.0,
+                16.25
+              ],
+              "seeds": 20
+            },
+            "learned_minus_planner_wins": {
+              "mean": 0.35,
+              "ci": [
+                0.15,
+                0.55
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_learned_steps": {
+              "mean": 0.0,
+              "ci": [
+                0.0,
+                0.0
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_planner_steps": {
+              "mean": 12.15,
+              "ci": [
+                8.0,
+                16.25
+              ],
+              "seeds": 20
+            }
+          }
+        },
+        "4": {
+          "policies": {
+            "random": {
+              "win_rate": 0.25,
+              "win_rate_ci": [
+                0.1119,
+                0.4687
+              ],
+              "mean_steps": 116.1,
+              "mean_steps_ci": [
+                113.5,
+                118.9
+              ],
+              "mean_territory": 53.4,
+              "mean_territory_share": 0.0397,
+              "mean_reward": 0.5285,
+              "mean_decision_us": 7.3,
+              "death_rate": 0.75,
+              "truncation_rate": 0.0
+            },
+            "planner": {
+              "win_rate": 0.2,
+              "win_rate_ci": [
+                0.0807,
+                0.416
+              ],
+              "mean_steps": 117.85,
+              "mean_steps_ci": [
+                116.5,
+                119.75
+              ],
+              "mean_territory": 88.8,
+              "mean_territory_share": 0.0653,
+              "mean_reward": 0.4705,
+              "mean_decision_us": 13.73,
+              "death_rate": 0.8,
+              "truncation_rate": 0.0
+            },
+            "learned": {
+              "win_rate": 0.85,
+              "win_rate_ci": [
+                0.6396,
+                0.9476
+              ],
+              "mean_steps": 130.8,
+              "mean_steps_ci": [
+                126.95,
+                134.7
+              ],
+              "mean_territory": 181.9,
+              "mean_territory_share": 0.1252,
+              "mean_reward": 1.5815,
+              "mean_decision_us": 272.07,
+              "death_rate": 0.15,
+              "truncation_rate": 0.0
+            },
+            "arbitrator": {
+              "win_rate": 0.85,
+              "win_rate_ci": [
+                0.6396,
+                0.9476
+              ],
+              "mean_steps": 130.8,
+              "mean_steps_ci": [
+                126.95,
+                134.7
+              ],
+              "mean_territory": 169.0,
+              "mean_territory_share": 0.1175,
+              "mean_reward": 1.5815,
+              "mean_decision_us": 332.88,
+              "death_rate": 0.15,
+              "truncation_rate": 0.0
+            }
+          },
+          "arbitration": {
+            "replacements": 2,
+            "decisions": 2616
+          },
+          "paired": {
+            "learned_minus_planner_steps": {
+              "mean": 12.95,
+              "ci": [
+                8.599,
+                17.251
+              ],
+              "seeds": 20
+            },
+            "learned_minus_planner_wins": {
+              "mean": 0.65,
+              "ci": [
+                0.45,
+                0.85
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_learned_steps": {
+              "mean": 0.0,
+              "ci": [
+                0.0,
+                0.0
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_planner_steps": {
+              "mean": 12.95,
+              "ci": [
+                8.599,
+                17.251
+              ],
+              "seeds": 20
+            }
+          }
+        },
+        "5": {
+          "policies": {
+            "random": {
+              "win_rate": 0.15,
+              "win_rate_ci": [
+                0.0524,
+                0.3604
+              ],
+              "mean_steps": 124.0,
+              "mean_steps_ci": [
+                118.25,
+                130.651
+              ],
+              "mean_territory": 64.5,
+              "mean_territory_share": 0.0454,
+              "mean_reward": 0.4565,
+              "mean_decision_us": 8.63,
+              "death_rate": 0.85,
+              "truncation_rate": 0.0
+            },
+            "planner": {
+              "win_rate": 0.2,
+              "win_rate_ci": [
+                0.0807,
+                0.416
+              ],
+              "mean_steps": 125.7,
+              "mean_steps_ci": [
+                122.7,
+                128.65
+              ],
+              "mean_territory": 86.6,
+              "mean_territory_share": 0.0605,
+              "mean_reward": 0.549,
+              "mean_decision_us": 16.6,
+              "death_rate": 0.8,
+              "truncation_rate": 0.0
+            },
+            "learned": {
+              "win_rate": 0.5,
+              "win_rate_ci": [
+                0.2993,
+                0.7007
+              ],
+              "mean_steps": 139.9,
+              "mean_steps_ci": [
+                131.55,
+                148.2
+              ],
+              "mean_territory": 163.2,
+              "mean_territory_share": 0.1089,
+              "mean_reward": 1.144,
+              "mean_decision_us": 290.13,
+              "death_rate": 0.5,
+              "truncation_rate": 0.0
+            },
+            "arbitrator": {
+              "win_rate": 0.5,
+              "win_rate_ci": [
+                0.2993,
+                0.7007
+              ],
+              "mean_steps": 139.9,
+              "mean_steps_ci": [
+                131.55,
+                148.2
+              ],
+              "mean_territory": 163.2,
+              "mean_territory_share": 0.1089,
+              "mean_reward": 1.144,
+              "mean_decision_us": 365.96,
+              "death_rate": 0.5,
+              "truncation_rate": 0.0
+            }
+          },
+          "arbitration": {
+            "replacements": 0,
+            "decisions": 2798
+          },
+          "paired": {
+            "learned_minus_planner_steps": {
+              "mean": 14.2,
+              "ci": [
+                5.399,
+                22.751
+              ],
+              "seeds": 20
+            },
+            "learned_minus_planner_wins": {
+              "mean": 0.3,
+              "ci": [
+                -0.05,
+                0.65
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_learned_steps": {
+              "mean": 0.0,
+              "ci": [
+                0.0,
+                0.0
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_planner_steps": {
+              "mean": 14.2,
+              "ci": [
+                5.399,
+                22.751
+              ],
+              "seeds": 20
+            }
+          }
+        }
+      },
+      "seed": 404
+    },
+    "101": {
+      "model": "runs/ppo-vision-v2/seed101/best-model.zip",
+      "counts": {
+        "2": {
+          "policies": {
+            "random": {
+              "win_rate": 0.45,
+              "win_rate_ci": [
+                0.2582,
+                0.6579
+              ],
+              "mean_steps": 114.05,
+              "mean_steps_ci": [
+                111.4,
+                117.4
+              ],
+              "mean_territory": 50.7,
+              "mean_territory_share": 0.0448,
+              "mean_reward": 0.81,
+              "mean_decision_us": 5.86,
+              "death_rate": 0.55,
+              "truncation_rate": 0.0
+            },
+            "planner": {
+              "win_rate": 0.5,
+              "win_rate_ci": [
+                0.2993,
+                0.7007
+              ],
+              "mean_steps": 115.0,
+              "mean_steps_ci": [
+                114.1,
+                115.8
+              ],
+              "mean_territory": 73.4,
+              "mean_territory_share": 0.064,
+              "mean_reward": 0.895,
+              "mean_decision_us": 12.02,
+              "death_rate": 0.5,
+              "truncation_rate": 0.0
+            },
+            "learned": {
+              "win_rate": 1.0,
+              "win_rate_ci": [
+                0.8389,
+                1.0
+              ],
+              "mean_steps": 127.85,
+              "mean_steps_ci": [
+                122.15,
+                133.601
+              ],
+              "mean_territory": 181.3,
+              "mean_territory_share": 0.1419,
+              "mean_reward": 1.7785,
+              "mean_decision_us": 228.54,
+              "death_rate": 0.0,
+              "truncation_rate": 0.0
+            },
+            "arbitrator": {
+              "win_rate": 1.0,
+              "win_rate_ci": [
+                0.8389,
+                1.0
+              ],
+              "mean_steps": 127.85,
+              "mean_steps_ci": [
+                122.15,
+                133.601
+              ],
+              "mean_territory": 181.3,
+              "mean_territory_share": 0.1419,
+              "mean_reward": 1.7785,
+              "mean_decision_us": 294.48,
+              "death_rate": 0.0,
+              "truncation_rate": 0.0
+            }
+          },
+          "arbitration": {
+            "replacements": 0,
+            "decisions": 2557
+          },
+          "paired": {
+            "learned_minus_planner_steps": {
+              "mean": 12.85,
+              "ci": [
+                7.35,
+                18.55
+              ],
+              "seeds": 20
+            },
+            "learned_minus_planner_wins": {
+              "mean": 0.5,
+              "ci": [
+                0.3,
+                0.7
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_learned_steps": {
+              "mean": 0.0,
+              "ci": [
+                0.0,
+                0.0
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_planner_steps": {
+              "mean": 12.85,
+              "ci": [
+                7.35,
+                18.55
+              ],
+              "seeds": 20
+            }
+          }
+        },
+        "3": {
+          "policies": {
+            "random": {
+              "win_rate": 0.2,
+              "win_rate_ci": [
+                0.0807,
+                0.416
+              ],
+              "mean_steps": 123.4,
+              "mean_steps_ci": [
+                118.35,
+                129.05
+              ],
+              "mean_territory": 75.0,
+              "mean_territory_share": 0.0594,
+              "mean_reward": 0.526,
+              "mean_decision_us": 7.03,
+              "death_rate": 0.8,
+              "truncation_rate": 0.0
+            },
+            "planner": {
+              "win_rate": 0.3,
+              "win_rate_ci": [
+                0.1455,
+                0.519
+              ],
+              "mean_steps": 114.25,
+              "mean_steps_ci": [
+                112.95,
+                115.5
+              ],
+              "mean_territory": 74.3,
+              "mean_territory_share": 0.0593,
+              "mean_reward": 0.5855,
+              "mean_decision_us": 14.62,
+              "death_rate": 0.7,
+              "truncation_rate": 0.0
+            },
+            "learned": {
+              "win_rate": 0.7,
+              "win_rate_ci": [
+                0.481,
+                0.8545
+              ],
+              "mean_steps": 131.3,
+              "mean_steps_ci": [
+                125.05,
+                138.0
+              ],
+              "mean_territory": 179.3,
+              "mean_territory_share": 0.1333,
+              "mean_reward": 1.36,
+              "mean_decision_us": 246.31,
+              "death_rate": 0.3,
+              "truncation_rate": 0.0
+            },
+            "arbitrator": {
+              "win_rate": 0.7,
+              "win_rate_ci": [
+                0.481,
+                0.8545
+              ],
+              "mean_steps": 131.3,
+              "mean_steps_ci": [
+                125.05,
+                138.0
+              ],
+              "mean_territory": 179.3,
+              "mean_territory_share": 0.1333,
+              "mean_reward": 1.36,
+              "mean_decision_us": 317.3,
+              "death_rate": 0.3,
+              "truncation_rate": 0.0
+            }
+          },
+          "arbitration": {
+            "replacements": 0,
+            "decisions": 2626
+          },
+          "paired": {
+            "learned_minus_planner_steps": {
+              "mean": 17.05,
+              "ci": [
+                10.35,
+                24.251
+              ],
+              "seeds": 20
+            },
+            "learned_minus_planner_wins": {
+              "mean": 0.4,
+              "ci": [
+                0.2,
+                0.6
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_learned_steps": {
+              "mean": 0.0,
+              "ci": [
+                0.0,
+                0.0
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_planner_steps": {
+              "mean": 17.05,
+              "ci": [
+                10.35,
+                24.251
+              ],
+              "seeds": 20
+            }
+          }
+        },
+        "4": {
+          "policies": {
+            "random": {
+              "win_rate": 0.25,
+              "win_rate_ci": [
+                0.1119,
+                0.4687
+              ],
+              "mean_steps": 116.1,
+              "mean_steps_ci": [
+                113.5,
+                118.9
+              ],
+              "mean_territory": 53.4,
+              "mean_territory_share": 0.0397,
+              "mean_reward": 0.5285,
+              "mean_decision_us": 7.24,
+              "death_rate": 0.75,
+              "truncation_rate": 0.0
+            },
+            "planner": {
+              "win_rate": 0.2,
+              "win_rate_ci": [
+                0.0807,
+                0.416
+              ],
+              "mean_steps": 117.85,
+              "mean_steps_ci": [
+                116.5,
+                119.75
+              ],
+              "mean_territory": 88.8,
+              "mean_territory_share": 0.0653,
+              "mean_reward": 0.4705,
+              "mean_decision_us": 14.86,
+              "death_rate": 0.8,
+              "truncation_rate": 0.0
+            },
+            "learned": {
+              "win_rate": 0.95,
+              "win_rate_ci": [
+                0.7639,
+                0.9911
+              ],
+              "mean_steps": 128.4,
+              "mean_steps_ci": [
+                124.5,
+                132.5
+              ],
+              "mean_territory": 170.3,
+              "mean_territory_share": 0.1192,
+              "mean_reward": 1.7085,
+              "mean_decision_us": 265.61,
+              "death_rate": 0.05,
+              "truncation_rate": 0.0
+            },
+            "arbitrator": {
+              "win_rate": 0.95,
+              "win_rate_ci": [
+                0.7639,
+                0.9911
+              ],
+              "mean_steps": 128.4,
+              "mean_steps_ci": [
+                124.5,
+                132.5
+              ],
+              "mean_territory": 170.3,
+              "mean_territory_share": 0.1192,
+              "mean_reward": 1.7085,
+              "mean_decision_us": 336.73,
+              "death_rate": 0.05,
+              "truncation_rate": 0.0
+            }
+          },
+          "arbitration": {
+            "replacements": 0,
+            "decisions": 2568
+          },
+          "paired": {
+            "learned_minus_planner_steps": {
+              "mean": 10.55,
+              "ci": [
+                6.4,
+                15.0
+              ],
+              "seeds": 20
+            },
+            "learned_minus_planner_wins": {
+              "mean": 0.75,
+              "ci": [
+                0.55,
+                0.9
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_learned_steps": {
+              "mean": 0.0,
+              "ci": [
+                0.0,
+                0.0
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_planner_steps": {
+              "mean": 10.55,
+              "ci": [
+                6.4,
+                15.0
+              ],
+              "seeds": 20
+            }
+          }
+        },
+        "5": {
+          "policies": {
+            "random": {
+              "win_rate": 0.15,
+              "win_rate_ci": [
+                0.0524,
+                0.3604
+              ],
+              "mean_steps": 124.0,
+              "mean_steps_ci": [
+                118.25,
+                130.651
+              ],
+              "mean_territory": 64.5,
+              "mean_territory_share": 0.0454,
+              "mean_reward": 0.4565,
+              "mean_decision_us": 8.92,
+              "death_rate": 0.85,
+              "truncation_rate": 0.0
+            },
+            "planner": {
+              "win_rate": 0.2,
+              "win_rate_ci": [
+                0.0807,
+                0.416
+              ],
+              "mean_steps": 125.7,
+              "mean_steps_ci": [
+                122.7,
+                128.65
+              ],
+              "mean_territory": 86.6,
+              "mean_territory_share": 0.0605,
+              "mean_reward": 0.549,
+              "mean_decision_us": 16.29,
+              "death_rate": 0.8,
+              "truncation_rate": 0.0
+            },
+            "learned": {
+              "win_rate": 0.75,
+              "win_rate_ci": [
+                0.5313,
+                0.8881
+              ],
+              "mean_steps": 144.45,
+              "mean_steps_ci": [
+                137.2,
+                151.75
+              ],
+              "mean_territory": 233.2,
+              "mean_territory_share": 0.1489,
+              "mean_reward": 1.567,
+              "mean_decision_us": 273.16,
+              "death_rate": 0.25,
+              "truncation_rate": 0.0
+            },
+            "arbitrator": {
+              "win_rate": 0.75,
+              "win_rate_ci": [
+                0.5313,
+                0.8881
+              ],
+              "mean_steps": 144.45,
+              "mean_steps_ci": [
+                137.2,
+                151.75
+              ],
+              "mean_territory": 233.2,
+              "mean_territory_share": 0.1489,
+              "mean_reward": 1.567,
+              "mean_decision_us": 341.69,
+              "death_rate": 0.25,
+              "truncation_rate": 0.0
+            }
+          },
+          "arbitration": {
+            "replacements": 7,
+            "decisions": 2889
+          },
+          "paired": {
+            "learned_minus_planner_steps": {
+              "mean": 18.75,
+              "ci": [
+                10.1,
+                27.651
+              ],
+              "seeds": 20
+            },
+            "learned_minus_planner_wins": {
+              "mean": 0.55,
+              "ci": [
+                0.3,
+                0.8
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_learned_steps": {
+              "mean": 0.0,
+              "ci": [
+                0.0,
+                0.0
+              ],
+              "seeds": 20
+            },
+            "arbitrator_minus_planner_steps": {
+              "mean": 18.75,
+              "ci": [
+                10.1,
+                27.651
+              ],
+              "seeds": 20
+            }
+          }
+        }
+      },
+      "seed": 101
+    }
+  },
+  "duels": {
+    "404": {
+      "cycles2": {
+        "policies": {
+          "random": {
+            "win_rate": 0.45,
+            "win_rate_ci": [
+              0.2582,
+              0.6579
+            ],
+            "mean_steps": 114.05,
+            "mean_steps_ci": [
+              111.4,
+              117.4
+            ],
+            "mean_territory": 50.7,
+            "mean_territory_share": 0.0448,
+            "mean_reward": 0.81,
+            "mean_decision_us": 5.9,
+            "death_rate": 0.55,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 1.0
+          },
+          "planner": {
+            "win_rate": 0.5,
+            "win_rate_ci": [
+              0.2993,
+              0.7007
+            ],
+            "mean_steps": 115.0,
+            "mean_steps_ci": [
+              114.1,
+              115.8
+            ],
+            "mean_territory": 73.4,
+            "mean_territory_share": 0.064,
+            "mean_reward": 0.895,
+            "mean_decision_us": 12.62,
+            "death_rate": 0.5,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 1.0
+          },
+          "learned": {
+            "win_rate": 0.95,
+            "win_rate_ci": [
+              0.7639,
+              0.9911
+            ],
+            "mean_steps": 127.1,
+            "mean_steps_ci": [
+              121.5,
+              132.601
+            ],
+            "mean_territory": 137.4,
+            "mean_territory_share": 0.1109,
+            "mean_reward": 1.6955,
+            "mean_decision_us": 237.42,
+            "death_rate": 0.05,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 1.0
+          }
+        }
+      },
+      "cycles3": {
+        "policies": {
+          "random": {
+            "win_rate": 0.2,
+            "win_rate_ci": [
+              0.0807,
+              0.416
+            ],
+            "mean_steps": 123.4,
+            "mean_steps_ci": [
+              118.35,
+              129.05
+            ],
+            "mean_territory": 75.0,
+            "mean_territory_share": 0.0594,
+            "mean_reward": 0.526,
+            "mean_decision_us": 6.92,
+            "death_rate": 0.8,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 1.75
+          },
+          "planner": {
+            "win_rate": 0.3,
+            "win_rate_ci": [
+              0.1455,
+              0.519
+            ],
+            "mean_steps": 114.25,
+            "mean_steps_ci": [
+              112.95,
+              115.5
+            ],
+            "mean_territory": 74.3,
+            "mean_territory_share": 0.0593,
+            "mean_reward": 0.5855,
+            "mean_decision_us": 14.38,
+            "death_rate": 0.7,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 1.4
+          },
+          "learned": {
+            "win_rate": 0.65,
+            "win_rate_ci": [
+              0.4329,
+              0.8188
+            ],
+            "mean_steps": 126.4,
+            "mean_steps_ci": [
+              123.0,
+              130.051
+            ],
+            "mean_territory": 156.7,
+            "mean_territory_share": 0.1205,
+            "mean_reward": 1.2355,
+            "mean_decision_us": 247.29,
+            "death_rate": 0.35,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 2.0
+          }
+        }
+      },
+      "cycles4": {
+        "policies": {
+          "random": {
+            "win_rate": 0.25,
+            "win_rate_ci": [
+              0.1119,
+              0.4687
+            ],
+            "mean_steps": 116.1,
+            "mean_steps_ci": [
+              113.5,
+              118.9
+            ],
+            "mean_territory": 53.4,
+            "mean_territory_share": 0.0397,
+            "mean_reward": 0.5285,
+            "mean_decision_us": 7.17,
+            "death_rate": 0.75,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 2.2
+          },
+          "planner": {
+            "win_rate": 0.2,
+            "win_rate_ci": [
+              0.0807,
+              0.416
+            ],
+            "mean_steps": 117.85,
+            "mean_steps_ci": [
+              116.5,
+              119.75
+            ],
+            "mean_territory": 88.8,
+            "mean_territory_share": 0.0653,
+            "mean_reward": 0.4705,
+            "mean_decision_us": 14.01,
+            "death_rate": 0.8,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 2.8
+          },
+          "learned": {
+            "win_rate": 0.85,
+            "win_rate_ci": [
+              0.6396,
+              0.9476
+            ],
+            "mean_steps": 130.8,
+            "mean_steps_ci": [
+              126.95,
+              134.7
+            ],
+            "mean_territory": 181.9,
+            "mean_territory_share": 0.1252,
+            "mean_reward": 1.5815,
+            "mean_decision_us": 252.81,
+            "death_rate": 0.15,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 3.0
+          }
+        }
+      },
+      "cycles5": {
+        "policies": {
+          "random": {
+            "win_rate": 0.15,
+            "win_rate_ci": [
+              0.0524,
+              0.3604
+            ],
+            "mean_steps": 124.0,
+            "mean_steps_ci": [
+              118.25,
+              130.651
+            ],
+            "mean_territory": 64.5,
+            "mean_territory_share": 0.0454,
+            "mean_reward": 0.4565,
+            "mean_decision_us": 8.34,
+            "death_rate": 0.85,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 2.35
+          },
+          "planner": {
+            "win_rate": 0.2,
+            "win_rate_ci": [
+              0.0807,
+              0.416
+            ],
+            "mean_steps": 125.7,
+            "mean_steps_ci": [
+              122.7,
+              128.65
+            ],
+            "mean_territory": 86.6,
+            "mean_territory_share": 0.0605,
+            "mean_reward": 0.549,
+            "mean_decision_us": 17.89,
+            "death_rate": 0.8,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 2.8
+          },
+          "learned": {
+            "win_rate": 0.5,
+            "win_rate_ci": [
+              0.2993,
+              0.7007
+            ],
+            "mean_steps": 139.9,
+            "mean_steps_ci": [
+              131.55,
+              148.2
+            ],
+            "mean_territory": 163.2,
+            "mean_territory_share": 0.1089,
+            "mean_reward": 1.144,
+            "mean_decision_us": 347.2,
+            "death_rate": 0.5,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 3.55
+          }
+        }
+      }
+    },
+    "101": {
+      "cycles2": {
+        "policies": {
+          "random": {
+            "win_rate": 0.45,
+            "win_rate_ci": [
+              0.2582,
+              0.6579
+            ],
+            "mean_steps": 114.05,
+            "mean_steps_ci": [
+              111.4,
+              117.4
+            ],
+            "mean_territory": 50.7,
+            "mean_territory_share": 0.0448,
+            "mean_reward": 0.81,
+            "mean_decision_us": 5.87,
+            "death_rate": 0.55,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 1.0
+          },
+          "planner": {
+            "win_rate": 0.5,
+            "win_rate_ci": [
+              0.2993,
+              0.7007
+            ],
+            "mean_steps": 115.0,
+            "mean_steps_ci": [
+              114.1,
+              115.8
+            ],
+            "mean_territory": 73.4,
+            "mean_territory_share": 0.064,
+            "mean_reward": 0.895,
+            "mean_decision_us": 12.64,
+            "death_rate": 0.5,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 1.0
+          },
+          "learned": {
+            "win_rate": 1.0,
+            "win_rate_ci": [
+              0.8389,
+              1.0
+            ],
+            "mean_steps": 127.85,
+            "mean_steps_ci": [
+              122.15,
+              133.601
+            ],
+            "mean_territory": 181.3,
+            "mean_territory_share": 0.1419,
+            "mean_reward": 1.7785,
+            "mean_decision_us": 249.62,
+            "death_rate": 0.0,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 1.0
+          }
+        }
+      },
+      "cycles3": {
+        "policies": {
+          "random": {
+            "win_rate": 0.2,
+            "win_rate_ci": [
+              0.0807,
+              0.416
+            ],
+            "mean_steps": 123.4,
+            "mean_steps_ci": [
+              118.35,
+              129.05
+            ],
+            "mean_territory": 75.0,
+            "mean_territory_share": 0.0594,
+            "mean_reward": 0.526,
+            "mean_decision_us": 6.7,
+            "death_rate": 0.8,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 1.75
+          },
+          "planner": {
+            "win_rate": 0.3,
+            "win_rate_ci": [
+              0.1455,
+              0.519
+            ],
+            "mean_steps": 114.25,
+            "mean_steps_ci": [
+              112.95,
+              115.5
+            ],
+            "mean_territory": 74.3,
+            "mean_territory_share": 0.0593,
+            "mean_reward": 0.5855,
+            "mean_decision_us": 13.02,
+            "death_rate": 0.7,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 1.4
+          },
+          "learned": {
+            "win_rate": 0.7,
+            "win_rate_ci": [
+              0.481,
+              0.8545
+            ],
+            "mean_steps": 131.3,
+            "mean_steps_ci": [
+              125.05,
+              138.0
+            ],
+            "mean_territory": 179.3,
+            "mean_territory_share": 0.1333,
+            "mean_reward": 1.36,
+            "mean_decision_us": 242.06,
+            "death_rate": 0.3,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 2.0
+          }
+        }
+      },
+      "cycles4": {
+        "policies": {
+          "random": {
+            "win_rate": 0.25,
+            "win_rate_ci": [
+              0.1119,
+              0.4687
+            ],
+            "mean_steps": 116.1,
+            "mean_steps_ci": [
+              113.5,
+              118.9
+            ],
+            "mean_territory": 53.4,
+            "mean_territory_share": 0.0397,
+            "mean_reward": 0.5285,
+            "mean_decision_us": 6.98,
+            "death_rate": 0.75,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 2.2
+          },
+          "planner": {
+            "win_rate": 0.2,
+            "win_rate_ci": [
+              0.0807,
+              0.416
+            ],
+            "mean_steps": 117.85,
+            "mean_steps_ci": [
+              116.5,
+              119.75
+            ],
+            "mean_territory": 88.8,
+            "mean_territory_share": 0.0653,
+            "mean_reward": 0.4705,
+            "mean_decision_us": 13.5,
+            "death_rate": 0.8,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 2.8
+          },
+          "learned": {
+            "win_rate": 0.95,
+            "win_rate_ci": [
+              0.7639,
+              0.9911
+            ],
+            "mean_steps": 128.4,
+            "mean_steps_ci": [
+              124.5,
+              132.5
+            ],
+            "mean_territory": 170.3,
+            "mean_territory_share": 0.1192,
+            "mean_reward": 1.7085,
+            "mean_decision_us": 275.6,
+            "death_rate": 0.05,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 3.0
+          }
+        }
+      },
+      "cycles5": {
+        "policies": {
+          "random": {
+            "win_rate": 0.15,
+            "win_rate_ci": [
+              0.0524,
+              0.3604
+            ],
+            "mean_steps": 124.0,
+            "mean_steps_ci": [
+              118.25,
+              130.651
+            ],
+            "mean_territory": 64.5,
+            "mean_territory_share": 0.0454,
+            "mean_reward": 0.4565,
+            "mean_decision_us": 8.92,
+            "death_rate": 0.85,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 2.35
+          },
+          "planner": {
+            "win_rate": 0.2,
+            "win_rate_ci": [
+              0.0807,
+              0.416
+            ],
+            "mean_steps": 125.7,
+            "mean_steps_ci": [
+              122.7,
+              128.65
+            ],
+            "mean_territory": 86.6,
+            "mean_territory_share": 0.0605,
+            "mean_reward": 0.549,
+            "mean_decision_us": 16.22,
+            "death_rate": 0.8,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 2.8
+          },
+          "learned": {
+            "win_rate": 0.75,
+            "win_rate_ci": [
+              0.5313,
+              0.8881
+            ],
+            "mean_steps": 144.45,
+            "mean_steps_ci": [
+              137.2,
+              151.75
+            ],
+            "mean_territory": 233.2,
+            "mean_territory_share": 0.1489,
+            "mean_reward": 1.567,
+            "mean_decision_us": 297.06,
+            "death_rate": 0.25,
+            "truncation_rate": 0.0,
+            "mean_eliminated": 3.7
+          }
+        }
+      }
+    }
+  }
+}

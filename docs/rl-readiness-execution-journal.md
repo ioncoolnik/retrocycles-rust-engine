@@ -1176,3 +1176,115 @@ evaluations here assert decision equality frame by frame, and trajectory
 equality only after a warm-up episode. Any evaluation that plays a configuration
 once per process carries that variance.
 
+## 2026-12-15 — Seed 404 (varied opponent mixture) selected, tested, and not an improvement
+
+### What was run
+
+`runs/ppo-varied-v2/seed404` (400,000 steps, `--opponents varied
+--opponent-slots 4`, 121-value observation, 1,151 s wall, 663 fps) finished
+selection on validation seeds 8001-8010 only. `runs/ppo-varied-v1/seed404` stays
+as recorded above: a completed 97-value run, not comparable to the competitive
+seeds and not merged with this one.
+
+Selection metric, declared before the run: planner-duel win rate on the
+validation seeds, duel survival as the tiebreak.
+
+| checkpoint | validation duel win | duel steps | mixed steps | mixed territory |
+|---|---|---|---|---|
+| 50k | 0.700 | 132.1 | 140.2 | 133.2 |
+| 100k | 0.525 | 127.2 | 144.8 | 133.6 |
+| 150k | 0.600 | 129.5 | 141.5 | 150.7 |
+| 200k | 0.750 | 129.9 | 150.3 | 187.6 |
+| **250k (chosen)** | **0.825** | 132.3 | 152.2 | 184.8 |
+| 300k | 0.675 | 132.7 | 152.7 | 181.4 |
+| 350k | 0.650 | 132.0 | 148.9 | 175.1 |
+| 400k | 0.625 | 131.6 | 148.9 | 165.1 |
+| final | 0.675 | 134.2 | 157.3 | 214.7 |
+
+One methodological note, recorded rather than acted on: the declared metric
+(1v1 duel win rate) picked 250k, whose validation mixed territory is 184.8,
+while the same run's final checkpoint holds 214.7 at a lower duel rate. The
+selection metric therefore does not track the 5-cycle quantity the project is
+judged on. Changing that metric is a protocol decision for a future run; the
+test split was not consulted to choose between these checkpoints.
+
+### Determinism of the protocol, measured
+
+Seed 101 was evaluated in this session in a fresh process on test seeds
+9201-9220 and reproduced `artifacts/five-seed-test-report.json` **exactly** on
+win rate, mean steps and mean territory at all four cycle counts (100%/127.85/
+181.3, 70%/131.30/179.3, 95%/128.40/170.3, 75%/144.45/233.2). The fresh-holdout
+re-run likewise reproduced every earlier row bit for bit. The warm-up variance
+recorded above did not appear, so the numbers below are comparable across
+reports, not just within one process.
+
+### Test split, seeds 9201-9220, one pass, planner opponents (win % / mean steps)
+
+| seed | c2 | c3 | c4 | c5 | c5 territory | c5 death |
+|---|---|---|---|---|---|---|
+| 42 | 85/124.8 | 65/141.9 | 80/126.6 | 35/132.9 | 132 | 65% |
+| 77 | 80/123.7 | 60/127.0 | 40/127.5 | 30/129.8 | 102 | 70% |
+| 101 | 100/127.8 | 70/131.3 | 95/128.4 | **75/144.4** | 233 | 25% |
+| 202 | 100/127.8 | 70/132.2 | 65/127.0 | 60/148.0 | 219 | 40% |
+| 303 | 70/123.6 | 60/125.9 | 60/125.7 | 35/133.4 | 123 | 65% |
+| **404 (varied)** | 95/127.2 | 65/126.4 | 85/130.8 | **50/139.9** | 163 | 50% |
+
+Seed 404 at 5 cycles: 50% wins, Wilson 95% CI [29.9%, 70.1%]; survival 139.9
+steps, paired CI [131.6, 148.2]; territory 163, share 0.109. Paired against the
+planner seats in the same episodes it gains **+14.2 survival steps** (CI
+[+5.4, +22.8], resolved) and **+30 win points** (CI [-5.0, +65.0], not
+resolved at 20 seeds).
+
+### Untouched block, seeds 9301-9320, one pass (win % / mean steps)
+
+| policy | c2 | c3 | c4 | c5 |
+|---|---|---|---|---|
+| random | 45/116.1 | 25/123.0 | 25/116.0 | 15/123.4 |
+| planner | 50/115.7 | 35/115.0 | 25/118.2 | 20/126.2 |
+| 42 | 90/126.2 | 45/134.2 | 70/128.0 | 35/133.2 |
+| 77 | 75/124.0 | 65/125.5 | 35/124.2 | 25/128.6 |
+| 101 | 100/127.9 | 85/134.0 | 80/124.8 | **65/143.6** |
+| 202 | 100/127.9 | 70/134.1 | 60/124.7 | 35/139.4 |
+| 303 | 85/123.6 | 70/129.2 | 50/123.8 | 35/131.8 |
+| **404** | 100/127.5 | 65/127.5 | 90/129.7 | **40/132.0** |
+
+### Verdict: the varied mixture did not deliver the improvement that was hoped
+
+On both blocks the same ordering appears and seed 404 is not at the top:
+
+| block | c5 wins, ranked |
+|---|---|
+| test 9201-9220 | 101 (75%) > 202 (60%) > **404 (50%)** > 42 (35%) = 303 (35%) > 77 (30%) |
+| holdout 9301-9320 | 101 (65%) > **404 (40%)** > 42 (35%) = 202 (35%) = 303 (35%) > 77 (25%) |
+
+What the experiment supports: mixing opponent styles during training lifts a run
+above the 30-35% band that three of the five competitive seeds sit in (42, 77,
+303) on both blocks, reaching 40-50% at 5 cycles and 95-100% at 2 cycles, with
+the survival gain over the planner resolved by the paired interval. What it does
+not support: beating the best competitive seed, which stays 101 at 65-75% with
+roughly 1.5 times the territory, and 202 still leads it on the test block (60%
+against 50%). One varied seed cannot separate "the mixture helps" from "this seed
+drew a good run", and the earlier per-seed analysis showed that distinction is
+exactly where this recipe is fragile.
+
+Seed 404's failure mode is unchanged from the other seeds: at 5 cycles it dies
+in 50-60% of episodes, and the episodes it wins are small (163 territory vs
+233 for 101). The gap is opening survival and territory accumulation, not
+endgame play, which is where the next experiment should aim.
+
+Artifacts: `artifacts/varied-seed404-test-report.json` (test split, seed 404 and
+seed 101, shared-episode and duel blocks at cycles 2-5),
+`artifacts/fresh-holdout-seed404.json` (one pass on 9301-9320 with all six
+retained checkpoints re-measured in the same process),
+`runs/ppo-varied-v2/metadata.json` (selection), `runs/ppo-varied-v2/eval/`
+(validation reports).
+
+### Documentation correction
+
+`docs/rust-inference-integration-design.md` now records that phase 2 shipped the
+learned seat as a runtime mode (`planner`/`learned`/`auto`) instead of the
+compile-time feature flag the phase-1 plan proposed, and why: a build flag
+cannot be exercised by the tests that matter (switching mode between decisions
+in one process, and falling back while the game runs).
+
+

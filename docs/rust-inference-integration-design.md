@@ -155,6 +155,16 @@ hybrid/arbitration layer stays out until component profiling shows a win (the
 current hybrid veto adds 55-58 µs and no measured wins). The planner remains
 available as the zero-dependency fallback forever.
 
+The phase-1 plan put the host wiring behind a compile-time feature flag. Phase 2
+does not do that: the choice is a runtime mode on the seat (`planner`, `learned`,
+`auto`, `arena_learned_seat_set_mode`), because a build feature cannot be
+exercised by the tests that matter here — enabling and disabling the policy
+between decisions inside one process, and failing back to the planner while the
+game keeps running. The learning path is compiled in unconditionally, its cost
+is the parse at `open` plus a few microseconds per decision, and an
+un-built-against host still gets identical behaviour because `planner` is the
+default mode.
+
 ## Known limits (what is not done)
 
 - No in-engine call site yet. The Armagetron AI hook (`arena_ai_decide`) carries

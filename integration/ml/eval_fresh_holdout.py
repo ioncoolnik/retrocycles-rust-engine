@@ -29,6 +29,7 @@ RETAINED = {
     101: "runs/ppo-vision-v2/seed101/best-model.zip",
     202: "runs/ppo-vision-v2/seed202/best-model.zip",
     303: "runs/ppo-vision-v2/seed303/best-model.zip",
+    404: "runs/ppo-varied-v2/best-model.zip",
 }
 
 

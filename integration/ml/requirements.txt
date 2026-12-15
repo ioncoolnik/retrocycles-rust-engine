@@ -1,0 +1,13 @@
+# Pinned RL stack for Linux/Kaggle execution.
+# Resolved and verified together on 2026-12-13 (Python 3.11, CPU-only host):
+#   numpy 1.26.4 is required because stable-baselines3 2.4.0 declares numpy<2.
+#   torch 2.5.1 from PyPI is the CUDA build; it runs on CPU hosts unchanged.
+# Kaggle images ship their own torch/gymnasium; installing this file into a
+# fresh Kaggle session reproduces the verified set exactly.
+numpy==1.26.4
+torch==2.5.1
+gymnasium==1.0.0
+stable-baselines3==2.4.0
+onnx==1.17.0
+onnxruntime==1.20.1
+pytest==8.3.3

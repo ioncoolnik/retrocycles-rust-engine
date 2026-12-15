@@ -96,3 +96,14 @@ The focused digest failure and later passing full suites are consistent with the
 8. Repair the focused timestamp-dependent digest test, format the touched source, and run strict Clippy before another acceptance decision.
 
 All future remediation must retain the existing 96-byte TRANSL01 ABI, v1/v2 decode compatibility, and source capture contracts. This audit did not change any such source or format.
+
+---
+
+## Superseded: RL training prohibition (2026-12-15)
+
+The statement above ("do not start RL training") was written under the earlier
+policy and is retained here as a historical record only. The Full ML / AI
+Autonomous Engineering Mandate supersedes it: RL training is authorised, and the
+native deterministic step API plus `integration/ml/` in this branch are the
+implementation of that mandate. Current status and evidence live in
+`docs/rl-authorization-20261215.md`.

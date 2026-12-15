@@ -712,3 +712,14 @@ Release Rust bridge suite: **492 passed, 0 failed, 28 ignored** (520 total), iso
 ```
 
 Do not start a live C01 capture until that preflight passes. The two required independent full-length captures and their whole-session reconciliation/review are still outstanding; C01 is not accepted or complete.
+
+---
+
+## Superseded: RL training prohibition (2026-12-15)
+
+The statement above ("do not start RL training") was written under the earlier
+policy and is retained here as a historical record only. The Full ML / AI
+Autonomous Engineering Mandate supersedes it: RL training is authorised, and the
+native deterministic step API plus `integration/ml/` in this branch are the
+implementation of that mandate. Current status and evidence live in
+`docs/rl-authorization-20261215.md`.

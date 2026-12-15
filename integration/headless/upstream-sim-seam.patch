@@ -1,0 +1,230 @@
+--- a/upstream/armagetronad/src/tools/tRandom.cpp
++++ b/upstream/armagetronad/src/tools/tRandom.cpp
+@@ -182,6 +182,25 @@
+ //!
+ // *******************************************************************************************
+ 
++void tReproducibleRandomizer::Reseed( unsigned int seed )
++{
++    // splitmix-style scrambling keeps nearby seeds from producing correlated
++    // streams, which matters when seeds are consecutive integers
++    unsigned int z = seed + 0x9e3779b9u;
++    z ^= z >> 16; z *= 0x85ebca6bu;
++    z ^= z >> 13; z *= 0xc2b2ae35u;
++    z ^= z >> 16;
++
++    unsigned int w = z + 0x9e3779b9u;
++    w ^= w >> 16; w *= 0x85ebca6bu;
++    w ^= w >> 13; w *= 0xc2b2ae35u;
++    w ^= w >> 16;
++
++    // never leave a zero state: the generator uses z_*w_ style arithmetic
++    z_ = (int)(z | 1u);
++    w_ = (int)(w | 1u);
++}
++
+ tReproducibleRandomizer::tReproducibleRandomizer( void )
+ {
+     // generate random seeds with standard random generator
+--- a/upstream/armagetronad/src/tools/tRandom.h
++++ b/upstream/armagetronad/src/tools/tRandom.h
+@@ -64,6 +64,10 @@
+     ~tReproducibleRandomizer ()                      ;   //!< destructor
+ 
+     static tReproducibleRandomizer & GetInstance()   ;   //!< returns the standard reproducible randomizer
++
++    //! reseeds the generator; used by the headless step API so a reset seed
++    //! reproduces the same random stream
++    void Reseed( unsigned int seed );
+ private:
+     virtual unsigned int GetRawRand()                ;   //!< returns a raw random number
+ 
+--- a/upstream/armagetronad/src/tools/tSysTime.cpp
++++ b/upstream/armagetronad/src/tools/tSysTime.cpp
+@@ -198,6 +198,10 @@
+ 
+ #include <sys/time.h>
+ 
++// simulated clock seam: see tSimClockSet in tSysTime.h.
++static bool   st_simClockEngaged = false;
++static double st_simClockSeconds = 0.0;
++
+ void GetTime( tTime & time )
+ {
+     struct timeval tp;
+@@ -243,6 +247,13 @@
+ 
+ void tAdvanceFrameSys( tTime & start, tTime & relative )
+ {
++    // while the simulated clock is engaged the host loop owns time: never let
++    // the OS clock move the relative time forward.
++    if ( st_simClockEngaged )
++    {
++        return;
++    }
++
+     struct tTime time;
+ 
+     // get time from OS
+@@ -377,6 +388,22 @@
+ static float st_timeFactor = 1.0;
+ static tSettingItem< float > st_timeFactorConf( "TIME_FACTOR", st_timeFactor );
+ 
++void tSimClockSet( double seconds )
++{
++    st_simClockEngaged = true;
++    st_simClockSeconds = seconds;
++}
++
++void tSimClockClear()
++{
++    st_simClockEngaged = false;
++}
++
++bool tSimClockEngaged()
++{
++    return st_simClockEngaged;
++}
++
+ double tSysTimeFloat ()
+ {
+ #ifdef DEBUG
+@@ -394,6 +421,11 @@
+     // }
+ #endif
+ 
++    if ( st_simClockEngaged )
++    {
++        return st_simClockSeconds;
++    }
++
+     return ( timeRelative.seconds + timeRelative.microseconds*1E-6 ) * st_timeFactor;
+ }
+ 
+--- a/upstream/armagetronad/src/tools/tSysTime.h
++++ b/upstream/armagetronad/src/tools/tSysTime.h
+@@ -35,4 +35,11 @@
+ void tDelay( int usecdelay );                 //! delays for the specified number of microseconds
+ void tDelayForce( int usecdelay );            //! delays for the specified number of microseconds, even when playing back
+ 
++// simulated clock seam for a headless deterministic step API: while engaged,
++// tSysTimeFloat() reports the injected time and tAdvanceFrame() never moves
++// the clock forward on its own, so a host loop owns every tick.
++void tSimClockSet( double seconds );          //! engages the simulated clock at the given time
++void tSimClockClear();                        //! returns to the real system clock
++bool tSimClockEngaged();                      //! whether the simulated clock is engaged
++
+ #endif
+--- a/upstream/armagetronad/src/tron/gCycle.cpp
++++ b/upstream/armagetronad/src/tron/gCycle.cpp
+@@ -33,6 +33,7 @@
+ #include "rTexture.h"
+ #include "eTimer.h"
+ #include "tInitExit.h"
++#include "tSysTime.h"
+ #include "tRecorder.h"
+ 
+ #ifdef HAVE_ARENA_ENGINE_BRIDGE
+@@ -2475,7 +2476,10 @@
+     // keep this cycle alive during this function
+     tJUST_CONTROLLED_PTR< gCycle > keep;
+ 
+-    if ( this->GetRefcount() > 0 )
++    // Headless hosts (injected simulation clock) tear objects down without any
++    // observer to catch up for: a turn here would move the cycle and rebuild the
++    // grid in the middle of the removal.
++    if ( this->GetRefcount() > 0 && !tSimClockEngaged() )
+     {
+         keep = this;
+ 
+--- a/upstream/armagetronad/src/tron/gGame.cpp
++++ b/upstream/armagetronad/src/tron/gGame.cpp
+@@ -2966,6 +2966,19 @@
+     sg_ParseMap(aParser, mapfile);
+ }
+ 
++void gGame::SetupGrid()
++{
++    sg_ParseMap( aParser );
++    exit_game_grid( grid );
++    init_game_grid( grid, aParser );
++    nNetObject::ClearAllDeleted();
++}
++
++void gGame::SetNumAIs( int n )
++{
++    sg_currentSettings->numAIs = n;
++}
++
+ void gGame::Verify()
+ {
+     // test map and load map settings
+@@ -5041,3 +5054,32 @@
+ 
+ static nCallbackFillServerInfo sg_fillServerSettings(sg_FillServerSettings);
+ 
++
++// Headless host support: see gGame.h. A host loop owns the clock and the
++// lifecycle, so it must be able to reach the current game and learn whether the
++// state machine has produced a playable grid without duplicating GS_PLAY.
++gGame * sg_CurrentGame()
++{
++    return sg_currentGame;
++}
++
++bool sg_GameIsPlayable( gGame * game )
++{
++    return game && game->GetState() == GS_PLAY;
++}
++
++void sg_SetCurrentGame( gGame * game )
++{
++    sg_currentGame = game;
++}
++
++void sg_SetupHostedGame()
++{
++    // mirrors sg_EnterGameCore: a hosted game runs on the single player
++    // settings copy, which is what update_settings() validates against.
++    if ( sn_GetNetState() != nCLIENT )
++    {
++        sg_currentSettings = &singlePlayer;
++        sg_copySettings();
++    }
++}
+--- a/upstream/armagetronad/src/tron/gGame.h
++++ b/upstream/armagetronad/src/tron/gGame.h
+@@ -97,7 +97,14 @@
+     virtual void Timestep(REAL time,bool cam=false); // do all the world simulation
+     virtual void Analysis(REAL time); // do we have a winner?
+ 
+-    virtual bool GameLoop(bool input=true); // return values: exit the game loop?
++    virtual bool GameLoop(bool input=true);
++
++    //! Headless host: build the live grid the way GS_CREATE_GRID does, without
++    //! running the state machine. Verify() builds the grid only to tear it down.
++    void SetupGrid();
++
++    //! Headless host: number of bots the engine spawns at round start.
++    void SetNumAIs(int n); // return values: exit the game loop?
+ 
+     bool GridIsReady(int c); // can we transfer gameObjects that need the grid to exist?
+     eGrid * Grid() const { return grid; }
+@@ -111,6 +118,17 @@
+ 
+ void update_settings( bool const * goon = 0 );
+ 
++// Headless host support: the game a host loop owns, and whether it has reached
++// the playable state (grid and arena live, GS_PLAY). A host owns its own loop,
++// so it needs both without reaching into gGame.cpp's file-static game pointer.
++gGame * sg_CurrentGame();
++bool sg_GameIsPlayable( gGame * game );
++void sg_SetCurrentGame( gGame * game );
++//! puts the game into hosted-server settings the way sg_EnterGameCore does
++//! before its loop; without it update_settings fails and the state machine
++//! never leaves GS_CREATE_GRID.
++void sg_SetupHostedGame();
++
+ void ConnectToServer(nServerInfoBase *server);
+ 
+ void sg_EnterGame( nNetState enter_state );

@@ -154,3 +154,14 @@ quality gate and is not represented as passing.
 
 Use `docs/phase7-stage3-step8b4-fresh-audit-package.md` as the independent reviewer
 handoff. Do not start RL training or Step 8C before a fresh audit accepts the code.
+
+---
+
+## Superseded: RL training prohibition (2026-12-15)
+
+The statement above ("do not start RL training") was written under the earlier
+policy and is retained here as a historical record only. The Full ML / AI
+Autonomous Engineering Mandate supersedes it: RL training is authorised, and the
+native deterministic step API plus `integration/ml/` in this branch are the
+implementation of that mandate. Current status and evidence live in
+`docs/rl-authorization-20261215.md`.

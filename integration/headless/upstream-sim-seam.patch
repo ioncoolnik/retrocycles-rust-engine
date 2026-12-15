@@ -1,5 +1,46 @@
---- a/upstream/armagetronad/src/tools/tRandom.cpp
-+++ b/upstream/armagetronad/src/tools/tRandom.cpp
+diff -ruN upstream/armagetronad/src/engine/eGrid.cpp ../source/upstream/armagetronad/src/engine/eGrid.cpp
+--- a/upstream/armagetronad/src/engine/eGrid.cpp	2026-11-29 11:07:56.000000000 +0000
++++ b/upstream/armagetronad/src/engine/eGrid.cpp	2026-12-15 01:28:01.465642823 +0000
+@@ -2078,6 +2078,10 @@
+ 
+ eGrid* eGrid::CurrentGrid(){return currentGrid;}
+ 
++void eGrid::MakeCurrent(){
++    currentGrid = this;
++}
++
+ void eGrid::Create(){
+     currentGrid = this;
+ 
+diff -ruN upstream/armagetronad/src/engine/eGrid.h ../source/upstream/armagetronad/src/engine/eGrid.h
+--- a/upstream/armagetronad/src/engine/eGrid.h	2026-11-29 10:16:10.000000000 +0000
++++ b/upstream/armagetronad/src/engine/eGrid.h	2026-12-15 01:27:54.718703657 +0000
+@@ -130,6 +130,9 @@
+ 
+     // get the currently active grid (OBSOLETE)
+     static eGrid *CurrentGrid();
++    //! make this grid the one the process-global helpers see (the headless host
++    //! keeps one grid per episode and switches before touching engine state)
++    void MakeCurrent();
+ 
+     /*
+       void ResetVisibles(int viewer);  // reset the visibility information
+diff -ruN upstream/armagetronad/src/engine/eWall.h ../source/upstream/armagetronad/src/engine/eWall.h
+--- a/upstream/armagetronad/src/engine/eWall.h	2026-11-29 10:16:10.000000000 +0000
++++ b/upstream/armagetronad/src/engine/eWall.h	2026-12-15 01:31:03.954999852 +0000
+@@ -102,6 +102,9 @@
+ public:
+     int id;
+ 
++    //! the grid this wall belongs to (headless hosts keep more than one alive)
++    eGrid *Grid() const { return grid; }
++
+     eWall(eGrid *grid);
+ 
+     /*
+diff -ruN upstream/armagetronad/src/tools/tRandom.cpp ../source/upstream/armagetronad/src/tools/tRandom.cpp
+--- a/upstream/armagetronad/src/tools/tRandom.cpp	2026-11-29 10:16:10.000000000 +0000
++++ b/upstream/armagetronad/src/tools/tRandom.cpp	2026-12-15 00:39:11.952913227 +0000
 @@ -182,6 +182,25 @@
  //!
  // *******************************************************************************************
@@ -26,8 +67,9 @@
  tReproducibleRandomizer::tReproducibleRandomizer( void )
  {
      // generate random seeds with standard random generator
---- a/upstream/armagetronad/src/tools/tRandom.h
-+++ b/upstream/armagetronad/src/tools/tRandom.h
+diff -ruN upstream/armagetronad/src/tools/tRandom.h ../source/upstream/armagetronad/src/tools/tRandom.h
+--- a/upstream/armagetronad/src/tools/tRandom.h	2026-11-29 10:16:10.000000000 +0000
++++ b/upstream/armagetronad/src/tools/tRandom.h	2026-12-15 00:38:58.760023453 +0000
 @@ -64,6 +64,10 @@
      ~tReproducibleRandomizer ()                      ;   //!< destructor
  
@@ -39,8 +81,9 @@
  private:
      virtual unsigned int GetRawRand()                ;   //!< returns a raw random number
  
---- a/upstream/armagetronad/src/tools/tSysTime.cpp
-+++ b/upstream/armagetronad/src/tools/tSysTime.cpp
+diff -ruN upstream/armagetronad/src/tools/tSysTime.cpp ../source/upstream/armagetronad/src/tools/tSysTime.cpp
+--- a/upstream/armagetronad/src/tools/tSysTime.cpp	2026-11-29 10:16:10.000000000 +0000
++++ b/upstream/armagetronad/src/tools/tSysTime.cpp	2026-12-15 01:17:40.225291687 +0000
 @@ -198,6 +198,10 @@
  
  #include <sys/time.h>
@@ -101,8 +144,9 @@
      return ( timeRelative.seconds + timeRelative.microseconds*1E-6 ) * st_timeFactor;
  }
  
---- a/upstream/armagetronad/src/tools/tSysTime.h
-+++ b/upstream/armagetronad/src/tools/tSysTime.h
+diff -ruN upstream/armagetronad/src/tools/tSysTime.h ../source/upstream/armagetronad/src/tools/tSysTime.h
+--- a/upstream/armagetronad/src/tools/tSysTime.h	2026-11-29 10:16:10.000000000 +0000
++++ b/upstream/armagetronad/src/tools/tSysTime.h	2026-12-15 00:36:08.421431449 +0000
 @@ -35,4 +35,11 @@
  void tDelay( int usecdelay );                 //! delays for the specified number of microseconds
  void tDelayForce( int usecdelay );            //! delays for the specified number of microseconds, even when playing back
@@ -115,8 +159,54 @@
 +bool tSimClockEngaged();                      //! whether the simulated clock is engaged
 +
  #endif
---- a/upstream/armagetronad/src/tron/gCycle.cpp
-+++ b/upstream/armagetronad/src/tron/gCycle.cpp
+diff -ruN upstream/armagetronad/src/tron/gArena.cpp ../source/upstream/armagetronad/src/tron/gArena.cpp
+--- a/upstream/armagetronad/src/tron/gArena.cpp	2026-11-29 10:16:10.000000000 +0000
++++ b/upstream/armagetronad/src/tron/gArena.cpp	2026-12-15 01:28:01.465642823 +0000
+@@ -53,6 +53,10 @@
+ }
+ 
+ 
++void gArena::SetSpawnPointRotation(int rotation) {
++    spawn_rotation = rotation;
++}
++
+ void gArena::RemoveAllSpawn() {
+     while (spawnPoints.Len()){
+         gSpawnPoint *s=spawnPoints(0);
+@@ -119,8 +123,11 @@
+     REAL mindanger=1E+30;
+     gSpawnPoint *ret=NULL;
+ 
+-    for(int i=0;i<spawnPoints.Len();i++)
++    int const count = spawnPoints.Len();
++    int const offset = count > 0 ? ((spawn_rotation % count) + count) % count : 0;
++    for(int j=0;j<count;j++)
+     {
++        int const i = (j + offset) % count;
+         REAL newDanger = spawnPoints(i)->Danger();
+         if (newDanger < mindanger - EPS )
+         {
+diff -ruN upstream/armagetronad/src/tron/gArena.h ../source/upstream/armagetronad/src/tron/gArena.h
+--- a/upstream/armagetronad/src/tron/gArena.h	2026-11-29 10:16:10.000000000 +0000
++++ b/upstream/armagetronad/src/tron/gArena.h	2026-12-15 01:27:54.717703667 +0000
+@@ -63,8 +63,14 @@
+ 
+     void RemoveAllSpawn();
+ 
++    //! rotate the order in which spawn points are considered by
++    //! LeastDangerousSpawnPoint(); the headless host drives this from the
++    //! episode seed so the same seed always seats the players the same way.
++    void SetSpawnPointRotation(int rotation);
++
+ private:
+     tList<gSpawnPoint> spawnPoints; //!< the list of active spawn points
++    int spawn_rotation = 0;         //!< offset into spawnPoints, see SetSpawnPointRotation
+ };
+ 
+ #endif
+diff -ruN upstream/armagetronad/src/tron/gCycle.cpp ../source/upstream/armagetronad/src/tron/gCycle.cpp
+--- a/upstream/armagetronad/src/tron/gCycle.cpp	2026-12-12 16:08:04.000000000 +0000
++++ b/upstream/armagetronad/src/tron/gCycle.cpp	2026-12-15 01:07:35.623009121 +0000
 @@ -33,6 +33,7 @@
  #include "rTexture.h"
  #include "eTimer.h"
@@ -137,9 +227,34 @@
      {
          keep = this;
  
---- a/upstream/armagetronad/src/tron/gGame.cpp
-+++ b/upstream/armagetronad/src/tron/gGame.cpp
-@@ -2966,6 +2966,19 @@
+diff -ruN upstream/armagetronad/src/tron/gGame.cpp ../source/upstream/armagetronad/src/tron/gGame.cpp
+--- a/upstream/armagetronad/src/tron/gGame.cpp	2026-12-13 12:27:04.000000000 +0000
++++ b/upstream/armagetronad/src/tron/gGame.cpp	2026-12-15 01:35:34.931566749 +0000
+@@ -1490,6 +1490,23 @@
+         {
+             eTeam *team = eTeam::teams(t);
+ 
++            /* A player that already controls a live cycle belongs to another
++             * game running in this process; this grid only spawns the players
++             * that have none yet. Without this, building a second world would
++             * re-spawn the first world's players into the new grid. */
++            bool already_spawned = false;
++            for ( int p = 0; p < team->NumPlayers(); ++p )
++            {
++                ePlayerNetID *existing = team->Player( p );
++                eNetGameObject *object = existing ? existing->Object() : NULL;
++                if ( object && object->Alive() )
++                {
++                    already_spawned = true;
++                    break;
++                }
++            }
++            if ( already_spawned )
++                continue;
+ 
+             // reset team color of fresh teams
+             if ( team->RoundsPlayed() == 0 )
+@@ -2966,6 +2983,24 @@
      sg_ParseMap(aParser, mapfile);
  }
  
@@ -156,10 +271,15 @@
 +    sg_currentSettings->numAIs = n;
 +}
 +
++void gGame::SetSpawnPointRotation( int rotation )
++{
++    Arena.SetSpawnPointRotation( rotation );
++}
++
  void gGame::Verify()
  {
      // test map and load map settings
-@@ -5041,3 +5054,32 @@
+@@ -5041,3 +5076,32 @@
  
  static nCallbackFillServerInfo sg_fillServerSettings(sg_FillServerSettings);
  
@@ -192,9 +312,10 @@
 +        sg_copySettings();
 +    }
 +}
---- a/upstream/armagetronad/src/tron/gGame.h
-+++ b/upstream/armagetronad/src/tron/gGame.h
-@@ -97,7 +97,14 @@
+diff -ruN upstream/armagetronad/src/tron/gGame.h ../source/upstream/armagetronad/src/tron/gGame.h
+--- a/upstream/armagetronad/src/tron/gGame.h	2026-11-29 10:16:10.000000000 +0000
++++ b/upstream/armagetronad/src/tron/gGame.h	2026-12-15 01:30:13.844450574 +0000
+@@ -97,7 +97,18 @@
      virtual void Timestep(REAL time,bool cam=false); // do all the world simulation
      virtual void Analysis(REAL time); // do we have a winner?
  
@@ -207,10 +328,14 @@
 +
 +    //! Headless host: number of bots the engine spawns at round start.
 +    void SetNumAIs(int n); // return values: exit the game loop?
++
++    //! Headless host: rotate the arena's spawn-point ring so an episode seed
++    //! decides where the players are seated.
++    void SetSpawnPointRotation(int rotation);
  
      bool GridIsReady(int c); // can we transfer gameObjects that need the grid to exist?
      eGrid * Grid() const { return grid; }
-@@ -111,6 +118,17 @@
+@@ -111,6 +122,17 @@
  
  void update_settings( bool const * goon = 0 );
  

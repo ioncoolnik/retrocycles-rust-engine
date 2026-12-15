@@ -37,7 +37,19 @@ Updated: 2026-12-12. This checklist reflects direct repository, test, build, and
 7. Complete Kaggle kernel/runtime smoke after a valid simulator and dataset are available; report credential requirements without exposing secrets.
 8. Investigate and resolve or formally disposition strict Clippy diagnostics; do not suppress warnings to make the gate green.
 
-**Final gate:** `READY FOR KAGGLE â€” NO`. Training remains explicitly prohibited by the active task constraints.
+**Final gate:** `READY FOR KAGGLE — NO`.
+
+**Superseded constraint (2026-12-15).** This checklist was written while
+training was explicitly prohibited by the active task constraints; the sentence
+that recorded that gate has been removed. The Full ML / AI Autonomous
+Engineering Mandate supersedes it: reinforcement learning, dataset generation
+and training runs are authorized, and `docs/rl-authorization-20261215.md` is the
+current policy. The prohibition is kept as a historical record only. The gate
+itself does not move: training starts only once the blockers above are closed,
+in particular a genuine verified dataset with leakage checks. Blocker 4 (a
+deterministic per-step simulator) now has a working implementation — see
+`docs/rl-authorization-20261215.md` and `integration/headless/` — but the
+dataset and Kaggle blockers are open.
 
 ## Audit repair A01 â€” packed-record safe readers
 

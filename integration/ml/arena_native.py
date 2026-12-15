@@ -366,8 +366,9 @@ class NativeBackend:
     Reward (the backend owns shaping): ``+0.01`` for every step survived,
     ``-1.0`` on the step where the agent dies, ``+0.5`` once if the episode ends
     with the agent alive and every opponent dead. Episode terminates on agent
-    death or when at most one cycle remains; truncation comes from the env's
-    decision-step budget or the native frame budget.
+    death, and — when the config has opponents — when at most one cycle remains;
+    truncation comes from the env's decision-step budget or the native frame
+    budget.
     """
 
     SURVIVAL_REWARD = 0.01
@@ -407,7 +408,9 @@ class NativeBackend:
         terminated = False
         if self._was_alive and not alive:
             terminated = True
-        if int(snap.alive_count) <= 1:
+        # "One cycle left" only means the round is over when the episode started
+        # with opponents; a solo episode would otherwise end on its first step.
+        if self.sim.config.cycle_count > 1 and int(snap.alive_count) <= 1:
             terminated = True
             if alive and not self._others_alive(observation):
                 reward += self.WIN_BONUS

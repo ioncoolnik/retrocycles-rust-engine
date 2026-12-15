@@ -43,6 +43,7 @@
 #include "ePlayer.h"
 #include "eTimer.h"
 #include "eTeam.h"
+#include "gAIBase.h"
 #include "eWall.h"
 #include "nNetwork.h"
 
@@ -130,7 +131,7 @@ bool append_wall(ArenaObservation &obs, ArenaWallSegment *storage, const eCoord 
                  uint32_t team)
 {
     if (a.x == b.x && a.y == b.y) return true; /* trail may not have grown yet */
-    if (obs.wall_count == kMaxObsWalls) { std::fprintf(stderr, "[cap] kMaxObsWalls=%d storage=%d\n", (int)kMaxObsWalls, (int)C01_SIM_MAX_WALLS); return false; }
+    if (obs.wall_count == kMaxObsWalls) return false;
     size_t index = obs.wall_count++;
     storage[index] = {to_coord(a), to_coord(b), height, solid, owner, team, 0,
                       (uint64_t)(index + 1)};
@@ -138,12 +139,13 @@ bool append_wall(ArenaObservation &obs, ArenaWallSegment *storage, const eCoord 
 }
 
 bool append_trails(ArenaObservation &obs, ArenaWallSegment *storage,
-                   const tList<gNetPlayerWall> &list)
+                   const tList<gNetPlayerWall> &list, const eGrid *grid)
 {
     for (int i = 0; i < list.Len(); ++i) {
         const gNetPlayerWall *wall = list(i);
         const gCycle *cycle = wall ? wall->Cycle() : nullptr;
         if (!cycle) continue;
+        if (grid && cycle->Grid() != grid) continue;
         if (!append_wall(obs, storage, wall->EndPoint(0), wall->EndPoint(1), 0.f, 0,
                          (uint32_t)nNetObject::ID(cycle->Player()),
                          (uint32_t)nNetObject::ID(cycle->Team())))
@@ -171,13 +173,21 @@ int extract_observation(eGrid &grid, float time, uint32_t mode, uint64_t generat
 
     if (!se_rimWalls.Len()) return -5;
 
-    obs.bounds.min = obs.bounds.max = to_coord(se_rimWalls(0)->EndPoint(0));
+    /* se_rimWalls and the wall lists are process-global; a handle must only see
+     * the walls of its own grid, or two live simulators would read each other's
+     * arena. */
+    bool have_rim = false;
     std::vector<uint64_t> emitted_route_source_segments;
     emitted_route_source_segments.reserve((size_t)se_rimWalls.Len());
     for (int i = 0; i < se_rimWalls.Len(); ++i) {
         const eWall *rim = se_rimWalls(i);
+        if (!rim || rim->Grid() != &grid) continue;
         eCoord route_start = rim->EndPoint(0);
         eCoord route_end = rim->EndPoint(1);
+        if (!have_rim) {
+            have_rim = true;
+            obs.bounds.min = obs.bounds.max = to_coord(route_start);
+        }
         const gWallRim *game_rim = dynamic_cast<const gWallRim *>(rim);
         if (game_rim && game_rim->HasRouteSourceSegment()) {
             uint64_t source_id = game_rim->RouteSourceSegmentId();
@@ -198,11 +208,12 @@ int extract_observation(eGrid &grid, float time, uint32_t mode, uint64_t generat
         if (!append_wall(obs, wall_storage, route_start, route_end, rim->Height(), 1, 0, 0))
             return -4;
     }
+    if (!have_rim) return -5;
     obs.game_state.arena_area =
         (obs.bounds.max.x - obs.bounds.min.x) * (obs.bounds.max.y - obs.bounds.min.y);
 
-    if (!append_trails(obs, wall_storage, sg_netPlayerWalls) ||
-        !append_trails(obs, wall_storage, sg_netPlayerWallsGridded))
+    if (!append_trails(obs, wall_storage, sg_netPlayerWalls, &grid) ||
+        !append_trails(obs, wall_storage, sg_netPlayerWallsGridded, &grid))
         return -4;
 
     const ePlayer *local = ePlayer::PlayerConfig(0);
@@ -210,7 +221,7 @@ int extract_observation(eGrid &grid, float time, uint32_t mode, uint64_t generat
         const gCycle *cycle = dynamic_cast<const gCycle *>(grid.GameObjects()(i));
         const ePlayerNetID *player = cycle ? cycle->Player() : nullptr;
         if (!player || !player->ID()) continue;
-        if (obs.player_count == kMaxObsPlayers) { std::fprintf(stderr, "[cap] players full: max=%d gameobjs=%d\n", (int)kMaxObsPlayers, grid.GameObjects().Len()); return -4; }
+        if (obs.player_count == kMaxObsPlayers) return -4;
         const bool alive = cycle->Alive();
         const bool is_local = local && local->netPlayer &&
                               static_cast<const ePlayerNetID *>(local->netPlayer) == player;
@@ -244,6 +255,12 @@ struct c01_sim_handle {
     int8_t last_actions[C01_SIM_MAX_CYCLES] = {};
     std::vector<gCycle *> cycles;
     std::string error;
+
+    /* The game world this handle owns. The engine keeps exactly one "current"
+     * game at a time, so a handle swaps its own in on every ABI entry; two
+     * handles can then be live without sharing a world. The controlled pointer
+     * is what keeps the game alive while it is not the current one. */
+    tCONTROLLED_PTR(gGame) game;
 
     /* scratch for observation reads */
     ArenaWallSegment wall_storage[C01_SIM_MAX_WALLS] = {};
@@ -369,18 +386,41 @@ void destroy_players(c01_sim_handle *handle)
     handle->players.clear();
 }
 
-void destroy_cycles(c01_sim_handle *handle)
+/* Makes this handle's world the one the engine's process-global helpers see. */
+void activate(c01_sim_handle *handle)
+{
+    if (!handle || !handle->game) return;
+    sg_SetCurrentGame(handle->game);
+    if (eGrid *grid = handle->game->Grid()) grid->MakeCurrent();
+}
+
+/* The arena map carries AI players; an episode must contain exactly the policy
+ * cycles of its config. gAIPlayer::ClearAll drops the engine's own references,
+ * which removes the bots and the cycles they control. */
+void remove_ai_players()
+{
+    gAIPlayer::ClearAll();
+}
+
+/* Tears the episode's world down completely: the game object owns the grid and
+ * every wall, cycle and rim in it, so deleting it leaves the engine with no
+ * traces of the previous episode. */
+void destroy_episode(c01_sim_handle *handle)
 {
     kill_cycles(handle);
-    gGame *game = sg_CurrentGame();
-    eGrid *grid = game ? game->Grid() : nullptr;
-    if (grid) {
-        /* The engine's own round-end path: objects first, then the grid. */
-        exit_game_objects(grid);
-        exit_game_grid(grid);
-    }
-    handle->cycles.clear();
     destroy_players(handle);
+    handle->cycles.clear();
+    remove_ai_players();
+    handle->episode_active = false;
+    if (handle->game) {
+        /* The engine's teardown reads the current grid; make this handle's world
+         * current so it destroys its own grid, not a sibling simulator's. */
+        activate(handle);
+        sg_SetCurrentGame(nullptr);
+        /* Dropping the handle's reference runs ~gGame, which deletes the grid
+         * and everything in it. */
+        handle->game = nullptr;
+    }
 }
 
 bool spawn_cycles(c01_sim_handle *handle, std::string &error)
@@ -453,33 +493,47 @@ bool start_episode(c01_sim_handle *handle, uint64_t seed, std::string &error)
     handle->sim_time = 0.0;
     handle->frame = 0;
     handle->episode_active = false;
+    for (int8_t &action : handle->last_actions) action = 0;
 
     tReproducibleRandomizer::GetInstance().Reseed((unsigned int)(seed & 0xffffffffu));
     tSimClockSet(0.0);
 
-    if (!sg_CurrentGame()) {
-        error = "no current game";
+    /* Every episode starts from a brand-new game object, exactly as the first
+     * create does, so a reset reproduces the geometry, seating and wall state of
+     * a fresh create instead of inheriting the previous episode's teams and
+     * players. */
+    destroy_episode(handle);
+
+    gGame *game = tNEW(gGame)();
+    if (!game) {
+        error = "could not allocate a game";
+        return false;
+    }
+    handle->game = game;
+    activate(handle);
+    remove_ai_players();
+    game->SetNumAIs(0);
+
+    /* The map's bring-up path: parse the map and build the grid. The seed picks
+     * where in the spawn-point ring the first cycle is seated, which is the one
+     * genuine degree of freedom the episode has. */
+    game->SetupGrid();
+
+    /* Seat the players from the seed: the arena has one spawn point per side and
+     * the rotation decides which of them the first cycle takes. */
+    game->SetSpawnPointRotation((int)(seed % 4));
+
+    if (!spawn_cycles(handle, error)) {
+        destroy_episode(handle);
         return false;
     }
 
-    /* Clear the field, then rebuild the arena from the map exactly the way
-     * gGame::Verify does: parse the map, build the grid, resolve a spawn and
-     * tear the object list down. That is the engine's own map bring-up and it
-     * needs none of the menu, settings or round-state machinery a hosted match
-     * runs through. */
-    destroy_cycles(handle);
-    std::fprintf(stderr, "[probe] before Verify game=%p\n", (void*)sg_CurrentGame());
-    std::fflush(stderr);
-    sg_CurrentGame()->SetNumAIs(0);
-    sg_CurrentGame()->SetupGrid();
-    std::fprintf(stderr, "[probe] after Verify\n");
-    std::fflush(stderr);
-    if (!spawn_cycles(handle, error)) {
-        return false;
-    }
+    /* The map's own bots enter the game while the field is built; an episode
+     * holds exactly the policy cycles of its config. */
+    remove_ai_players();
+
     ++handle->generation;
     handle->episode_active = true;
-    std::fprintf(stderr, "[probe] episode started\n"); std::fflush(stderr);
     return true;
 }
 
@@ -494,10 +548,14 @@ uint32_t c01_sim_abi_version(void)
     return C01_SIM_ABI_VERSION;
 }
 
-/* The engine has one world (one current game, one global grid), so only one
- * simulator can be live per process. A second create is refused instead of
- * corrupting the first. */
-static c01_sim_handle *g_active_sim = nullptr;
+/* A handle owns its own game world; the engine keeps one "current" game, and
+ * every ABI entry swaps the handle's world in (see activate). Worlds are not
+ * independent: the team registry, the spawn arena and the rim wall list are
+ * process globals, and two live worlds corrupt the engine. A process therefore
+ * holds one world; creating a new simulator takes it over and the previous
+ * handle is invalidated (its calls then fail with C01_SIM_E_STATE). Run worlds
+ * that must not see each other in separate processes. */
+static c01_sim_handle *g_world_owner = nullptr;
 
 int c01_sim_create(c01_sim_handle **out, const c01_sim_config *config,
                    uint64_t seed, const char *resource_dir)
@@ -512,6 +570,18 @@ int c01_sim_create(c01_sim_handle **out, const c01_sim_config *config,
     }
     if (!boot_engine(error)) {
         return C01_SIM_E_ENGINE;
+    }
+
+    if (g_world_owner) {
+        c01_sim_handle *previous = g_world_owner;
+        g_world_owner = nullptr;
+        previous->episode_active = false;
+        try {
+            destroy_episode(previous);
+        } catch (...) {
+            /* the world is being replaced either way */
+        }
+        set_error(previous, "engine world taken over by a newer simulator");
     }
 
     c01_sim_handle *handle = new (std::nothrow) c01_sim_handle();
@@ -530,7 +600,6 @@ int c01_sim_create(c01_sim_handle **out, const c01_sim_config *config,
         /* Build the game exactly as the dedicated server does when a match
          * starts hosting. Capture recording is deliberately not started: the
          * sim reads the grid directly and needs no recorder. */
-        sg_SetCurrentGame( tNEW(gGame)() );
         se_MakeGameTimer();
 
         if (!start_episode(handle, seed, error)) {
@@ -551,11 +620,9 @@ int c01_sim_create(c01_sim_handle **out, const c01_sim_config *config,
         return C01_SIM_E_INTERNAL;
     }
 
-    std::fprintf(stderr, "[probe] create tail reached\n"); std::fflush(stderr);
     handle->created = true;
-    g_active_sim = handle;
+    g_world_owner = handle;
     *out = handle;
-    std::fprintf(stderr, "[probe] create returning\n"); std::fflush(stderr);
     return C01_SIM_OK;
 }
 
@@ -586,27 +653,29 @@ int c01_sim_step(c01_sim_handle *handle, const int8_t *turns, uint32_t turn_coun
     if (!handle->created) return C01_SIM_E_STATE;
     if (turn_count != handle->config.cycle_count) return C01_SIM_E_ARGUMENT;
     if (!handle->episode_active) return C01_SIM_E_STATE;
-    if (!sg_CurrentGame()) return C01_SIM_E_STATE;
+    if (!handle->game) return C01_SIM_E_STATE;
+    activate(handle);
 
     try {
-        /* Turns are applied once per step, before any subframe advances, so the
-         * policy decides at step boundaries only. */
+        /* A turn input is held for the whole step, the way a steering key is:
+         * the engine accepts it whenever the cycle is allowed to turn again. */
         for (uint32_t i = 0; i < turn_count; ++i) {
-            gCycle *cycle = handle->cycles[i];
-            if (!cycle || !cycle->Alive()) continue;
             int8_t action = turns ? turns[i] : 0;
             if (action < -1) action = -1;
             if (action > 1) action = 1;
             handle->last_actions[i] = action;
-            if (action != 0) {
-                cycle->Turn(action);
-            }
         }
 
         for (uint32_t sub = 0; sub < handle->config.action_repeat; ++sub) {
+            for (uint32_t i = 0; i < turn_count; ++i) {
+                gCycle *cycle = handle->cycles[i];
+                if (!cycle || !cycle->Alive()) continue;
+                int8_t action = handle->last_actions[i];
+                if (action != 0 && cycle->CanMakeTurn(action)) cycle->Turn(action);
+            }
             handle->sim_time += handle->config.timestep;
             tSimClockSet(handle->sim_time);
-            sg_CurrentGame()->Timestep(handle->sim_time);
+            handle->game->Timestep(handle->sim_time);
         }
         ++handle->frame;
     } catch (tException const &e) {
@@ -623,9 +692,10 @@ int c01_sim_observe(c01_sim_handle *handle, c01_sim_snapshot *out)
 {
     if (!handle || !out) return C01_SIM_E_ARGUMENT;
     if (!handle->created) return C01_SIM_E_STATE;
-    if (!sg_CurrentGame()) return C01_SIM_E_STATE;
+    if (!handle->game) return C01_SIM_E_STATE;
+    activate(handle);
 
-    eGrid *grid = sg_CurrentGame()->Grid();
+    eGrid *grid = handle->game->Grid();
     if (!grid) return C01_SIM_E_STATE;
 
     int status = extract_observation(*grid, (float)handle->sim_time,
@@ -686,12 +756,13 @@ int c01_sim_read_walls(c01_sim_handle *handle, ArenaWallSegment *out,
 {
     if (!handle || !total) return C01_SIM_E_ARGUMENT;
     if (!handle->created) return C01_SIM_E_STATE;
-    if (!sg_CurrentGame() || !sg_CurrentGame()->Grid()) return C01_SIM_E_STATE;
+    if (!handle->game || !handle->game->Grid()) return C01_SIM_E_STATE;
+    activate(handle);
 
     /* Refresh through the observation path so walls and players describe the
      * same frame. */
     ArenaObservation fresh = {};
-    int status = extract_observation(*sg_CurrentGame()->Grid(), (float)handle->sim_time,
+    int status = extract_observation(*handle->game->Grid(), (float)handle->sim_time,
                                      handle->config.game_mode, handle->generation,
                                      handle->frame, handle->frame, fresh,
                                      handle->wall_storage, handle->player_storage);
@@ -750,20 +821,14 @@ int c01_sim_close(c01_sim_handle *handle)
 {
     if (!handle) return C01_SIM_OK;
     /* A session that failed to finish create may own a half-built game: the
-     * cycles are cleaned up only when the episode was actually started. */
-    if (handle->created) {
-        try {
-            destroy_cycles(handle);
-            /* The grid is process global: leaving objects in it leaks cycles
-             * into the next simulator. Releasing the controlled pointer then
-             * deletes the game (~gGame clears the grid again safely). */
-            if (sg_CurrentGame()) sg_SetCurrentGame(nullptr);
-            tSimClockClear();
-        } catch (...) {
-            /* closing must not throw across the ABI */
-        }
+     * episode teardown deletes the game object, its grid and everything in it. */
+    try {
+        destroy_episode(handle);
+        tSimClockClear();
+    } catch (...) {
+        /* closing must not throw across the ABI */
     }
-    if (g_active_sim == handle) g_active_sim = nullptr;
+    if (g_world_owner == handle) g_world_owner = nullptr;
     delete handle;
     return C01_SIM_OK;
 }

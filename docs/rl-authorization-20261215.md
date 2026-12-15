@@ -18,9 +18,11 @@ they are historical records, not current policy.
   the live grid with `gGame::SetupGrid()`, spawns cycles through the engine's own
   `init_game_objects()` (one team per policy player), advances the world with a
   fixed timestep over an injected clock, and extracts ABI-v2 observations.
-- `integration/headless/upstream-sim-seam.patch` — the seven engine files the
-  host needs (`tSysTime`, `tRandom`, `gGame.{h,cpp}`, `gCycle.cpp`). Apply with
-  `patch -p1 --fuzz=0` inside the tree that contains `upstream/armagetronad`.
+- `integration/headless/upstream-sim-seam.patch` — the twelve engine files the
+  host needs (`tSysTime.{h,cpp}`, `tRandom.{h,cpp}`, `eGrid.{h,cpp}`,
+  `eWall.h`, `gArena.{h,cpp}`, `gCycle.cpp`, `gGame.{h,cpp}`). Apply with
+  `patch -p3 --fuzz=0` from the directory that contains `src/` (equivalently
+  `patch -p1` inside the tree that contains `upstream/armagetronad`).
 - `integration/ml/arena_native.py` — ctypes binding (`NativeSim`, `NativeBackend`,
   `make_env`, `observation_mapping`).
 - `integration/ml/arena_env.py` — `ArenaCyclesEnv`, a gymnasium environment that
@@ -40,9 +42,14 @@ the library interposes them otherwise, crashing during init.
 
 ## Constraints
 
-- One simulator per process: the engine has a single current game and a single
-  global grid, so a second `c01_sim_create` returns `C01_SIM_E_STATE`.
-- The seed pins the episode; the world has no stochastic element beyond the
-  spawn seat order today.
+- One world per process: the engine's team registry, spawn arena and rim-wall
+  list are process globals. A `c01_sim_create` while another simulator is live
+  takes the world over; the previous handle's calls then fail with
+  `C01_SIM_E_STATE` ("engine world taken over by a newer simulator"). Episodes
+  that must not see each other belong in separate processes.
+- The seed pins the episode: it reseeds the engine randomiser and rotates the
+  arena's spawn-point ring, so a repeated seed and action sequence replays
+  bit-identically. Each episode gets a fresh `gGame`, so `create` and `reset`
+  agree.
 - Linux x86-64 only so far. Windows and any other platform are unbuilt and
   untested.

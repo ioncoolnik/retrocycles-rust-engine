@@ -237,6 +237,15 @@ Then package as usual:
     -OutputDirectory dist
 ```
 
+The packager stages the package in `dist/Retrocycles-Rust-Integration-Preview-eca770e-win32`
+(and writes `dist/<PackageName>.zip`); `Retrocycles.exe` lives in the staged directory.
+`licenses/SDL-1.2.14-LGPL-2.1.txt` is copied from `integration/licenses/SDL-1.2.14-COPYING.txt`,
+which ships inside the repository and the acceptance archive with its provenance recorded in
+`integration/licenses/SDL-1.2.14-PROVENANCE.txt`; the extracted SDL source tree is only used if
+that file is missing. `-ThirdPartySourceRoot` is still required for the other six third-party
+licenses (`SDL_image`, `SDL_mixer`, `libiconv`, `libxml2`, `zlib`, `jpeg`), which the archive
+does not carry either.
+
 ## 3. Required environment variables
 
 | Variable | Value | Purpose |
@@ -254,7 +263,7 @@ PowerShell session before invoking the script and the game inherits it:
 ```powershell
 $env:RETROCYCLES_ARENA_STEERING = '1'
 ./integration/run_c01_local_game_preflight.ps1 `
-    -Package 'dist' -ExpectedExecutableSha256 '<SHA-256 of Retrocycles.exe>'
+    -Package 'dist/Retrocycles-Rust-Integration-Preview-eca770e-win32' -ExpectedExecutableSha256 '<SHA-256 of Retrocycles.exe>'
 ```
 
 Silence is not success: the variable is read once per process, its invalid values fall back to
@@ -545,9 +554,10 @@ What the package can and cannot claim:
 
 - Verified on Linux against this tree: bridge build with the C01 seam (`compile_failures=0`,
   `link_exit=0`), the three native seam tests, phase-3 seat validation on seeds 9401-9405, 36 Python
-  ML tests, the bridge lib suite (504 passed, 17 failed — all 17 in
-  `integration/rust-lib-known-failures.txt`), the twelve file hashes, and rows 1-8 applying to a
-  fresh extraction of the audit archive.
+  ML tests, the bridge lib suite (at this commit 521 passed, 0 failed, 27 ignored — the earlier
+  17 `dataset::cli::tests::migrate_*`/route failures were fixed by `executable_machine()` parsing
+  ELF as well as PE), the twelve file hashes, and rows 1-8 applying to a fresh extraction of the
+  audit archive.
 - **Not verified anywhere yet:** the native Windows compile and link, the client steering gate, the
   measurement-window rows, the capture launcher/attestation rows, the live capture, and packaged
   gameplay. No Windows execution has happened for this tree, so Windows acceptance remains

@@ -149,7 +149,15 @@ try {
     $tree = Join-Path $WorkRoot 'source'
     if (Test-Path $tree) { throw "Refusing to reuse extraction directory: $tree" }
     Expand-Archive -LiteralPath $archive -DestinationPath $tree
-    Record-Step 'extract' 'PASS' $tree
+    # The archive wraps the repository tree in a single top-level directory
+    # (retrocycles-c01-acceptance-0219b9b/); the repository root is that
+    # directory, not the extraction directory itself.
+    $extracted = @(Get-ChildItem -LiteralPath $tree -Force)
+    if ($extracted.Count -ne 1 -or -not $extracted[0].PSIsContainer) {
+        throw ("Expected exactly one top-level directory in {0}, found {1} entries" -f $archive, $extracted.Count)
+    }
+    $tree = $extracted[0].FullName
+    Record-Step 'extract' 'PASS' "$tree (resolved to the archive's top-level directory)"
 
     # --------------------------------- step 3: patch provenance
     # The source archive is the published repository tree: every row is already
@@ -513,8 +521,11 @@ try {
             -ThirdPartySourceRoot upstream/third-party/extracted `
             -OutputDirectory dist 2>&1 | Tee-Object -FilePath (Join-Path $logDir 'package.txt')
         if ($LASTEXITCODE -ne 0) { Record-Step 'package' 'FAIL' "exit $LASTEXITCODE" }
-        $pkgExe = Join-Path $tree 'dist/Retrocycles.exe'
-        if (!(Test-Path $pkgExe)) { Record-Step 'package' 'FAIL' 'dist/Retrocycles.exe missing' }
+        # package_windows_preview.ps1 stages the package in dist/<PackageName>
+        # and writes dist/<PackageName>.zip; the exe lives in the staged dir.
+        $pkgDir = Join-Path $tree 'dist/Retrocycles-Rust-Integration-Preview-eca770e-win32'
+        $pkgExe = Join-Path $pkgDir 'Retrocycles.exe'
+        if (!(Test-Path $pkgExe)) { Record-Step 'package' 'FAIL' "Retrocycles.exe missing under $pkgDir" }
         $pkgHash = (Get-FileHash $pkgExe -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($pkgHash -ne $script:exeHash) {
             Record-Step 'package' 'FAIL' "packaged exe hash $pkgHash differs from built $($script:exeHash)"
@@ -534,7 +545,7 @@ try {
     Read-Host 'Press Enter when ready to start the positive-control capture'
     Push-Location $tree
     try {
-        ./integration/run_c01_local_game_preflight.ps1 -Package 'dist' `
+        ./integration/run_c01_local_game_preflight.ps1 -Package 'dist/Retrocycles-Rust-Integration-Preview-eca770e-win32' `
             -ExpectedExecutableSha256 $script:exeHash 2>&1 |
             Tee-Object -FilePath (Join-Path $logDir 'positive-control.txt')
         if ($LASTEXITCODE -ne 0) {
@@ -552,7 +563,7 @@ try {
     Read-Host 'Press Enter when ready to start the negative-control capture'
     Push-Location $tree
     try {
-        ./integration/run_c01_local_game_preflight.ps1 -Package 'dist' `
+        ./integration/run_c01_local_game_preflight.ps1 -Package 'dist/Retrocycles-Rust-Integration-Preview-eca770e-win32' `
             -ExpectedExecutableSha256 $script:exeHash 2>&1 |
             Tee-Object -FilePath (Join-Path $logDir 'negative-control.txt')
         # Both outcomes are informative; the preflight verdict is recorded, never

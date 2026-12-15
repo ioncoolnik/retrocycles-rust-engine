@@ -96,7 +96,13 @@ Copy-Item -LiteralPath (Join-Path $templateRoot 'THIRD_PARTY_NOTICES.txt') -Dest
 Copy-Item -LiteralPath (Join-Path $templateRoot 'CORRESPONDING_SOURCE.txt') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $source 'COPYING.txt') -Destination (Join-Path $stage 'licenses\GPL-2.0.txt')
 Copy-Item -LiteralPath (Join-Path $source 'AUTHORS') -Destination (Join-Path $stage 'licenses\AUTHORS.txt')
-Copy-Item -LiteralPath (Join-Path $thirdParty 'SDL-1.2.14\COPYING') -Destination (Join-Path $stage 'licenses\SDL-1.2.14-LGPL-2.1.txt')
+# The verified SDL 1.2.14 license (see licenses/SDL-1.2.14-PROVENANCE.txt) ships
+# with this script, so the package does not depend on an extracted SDL source tree.
+$sdlLicense = Join-Path $scriptRoot 'licenses\SDL-1.2.14-COPYING.txt'
+if (-not (Test-Path -LiteralPath $sdlLicense)) {
+    $sdlLicense = Join-Path $thirdParty 'SDL-1.2.14\COPYING'
+}
+Copy-Item -LiteralPath $sdlLicense -Destination (Join-Path $stage 'licenses\SDL-1.2.14-LGPL-2.1.txt')
 Copy-Item -LiteralPath (Join-Path $thirdParty 'SDL_image-1.2.4\COPYING') -Destination (Join-Path $stage 'licenses\SDL_image-1.2.4-LGPL-2.0.txt')
 Copy-Item -LiteralPath (Join-Path $thirdParty 'SDL_mixer-1.2.6\COPYING') -Destination (Join-Path $stage 'licenses\SDL_mixer-1.2.6-LGPL-2.0.txt')
 Copy-Item -LiteralPath (Join-Path $thirdParty 'libiconv-1.9.1\COPYING.LIB') -Destination (Join-Path $stage 'licenses\libiconv-1.9.1-LGPL-2.1.txt')

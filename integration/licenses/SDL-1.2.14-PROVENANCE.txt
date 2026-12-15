@@ -1,0 +1,40 @@
+SDL 1.2.14 COPYING provenance
+=============================
+
+File: integration/licenses/SDL-1.2.14-COPYING.txt
+Contents: GNU Lesser General Public License, version 2.1 (unmodified)
+SHA-256: bb117c0fbd7f57f64170b690285d7df07c2371b578e3b3cd3aa2e1155ef461a0
+Size: 24390 bytes
+
+Source archive
+--------------
+URL:    https://libsdl.org/release/SDL-1.2.14.tar.gz
+Size:   4014154 bytes
+SHA-256: 5d927e287034cb6bb0ebccfa382cb1d185cb113c8ab5115a0759798642eed9b6
+Member: SDL-1.2.14/COPYING
+
+The archive also ships a detached signature (SDL-1.2.14.tar.gz.sig). It was not
+verified on the Linux build host because gnupg is not installed there; provenance
+was established by content instead, as follows.
+
+Content verification against the authoritative source tree
+---------------------------------------------------------
+Reference: https://api.github.com/repos/libsdl-org/SDL-1.2/git/trees/release-1.2.14?recursive=1
+
+Every regular file in the tarball was hashed as a git blob and compared with the
+blob SHA of the same path at tag release-1.2.14 of libsdl-org/SDL-1.2:
+
+  1166 blobs in the tag; 1164 match byte-for-byte
+  1 blob (src/video/math_private.h) differs only in the expanded SVN keyword,
+    "$Id$" versus "$Id: math_private.h 1969 2006-02-24 09:57:14Z slouken $",
+    which is what an export of the release tag produces
+  1 blob is present in the tag but not shipped in the release tarball
+
+COPYING itself matches the tag's blob exactly (24390 bytes, LGPL 2.1).
+
+Usage
+-----
+integration/package_windows_preview.ps1 uses this file for
+licenses/SDL-1.2.14-LGPL-2.1.txt when upstream/third-party/extracted does not
+carry SDL-1.2.14. The other third-party licenses still come from
+-ThirdPartySourceRoot.

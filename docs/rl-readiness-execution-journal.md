@@ -1181,7 +1181,7 @@ once per process carries that variance.
 ### What was run
 
 `runs/ppo-varied-v2/seed404` (400,000 steps, `--opponents varied
---opponent-slots 4`, 121-value observation, 1,151 s wall, 663 fps) finished
+--opponent-slots 4`, 121-value observation, 605 s wall, 663 fps) finished
 selection on validation seeds 8001-8010 only. `runs/ppo-varied-v1/seed404` stays
 as recorded above: a completed 97-value run, not comparable to the competitive
 seeds and not merged with this one.
@@ -1199,7 +1199,7 @@ validation seeds, duel survival as the tiebreak.
 | 300k | 0.675 | 132.7 | 152.7 | 181.4 |
 | 350k | 0.650 | 132.0 | 148.9 | 175.1 |
 | 400k | 0.625 | 131.6 | 148.9 | 165.1 |
-| final | 0.675 | 134.2 | 157.3 | 214.7 |
+| final | 0.675 | 134.2 | 157.2 | 214.7 |
 
 One methodological note, recorded rather than acted on: the declared metric
 (1v1 duel win rate) picked 250k, whose validation mixed territory is 184.8,

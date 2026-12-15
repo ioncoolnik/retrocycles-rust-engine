@@ -139,3 +139,23 @@ def test_ppo_model_learns_from_native_episodes_end_to_end(tmp_path):
     assert len(learned["episodes"]) == len(ev.DEFAULT_EVAL_SEEDS)
     # The harness evaluates the freshly trained model on held-out seeds.
     assert metadata["eval_seeds"] == list(ev.DEFAULT_EVAL_SEEDS)
+
+
+def test_variadic_training_env_samples_opponent_counts():
+    """Training over 2..N opponents rebuilds the world and keeps obs stable."""
+    pytest.importorskip("stable_baselines3")
+    import numpy as np
+
+    import train_ppo
+
+    env = train_ppo.VariadicCyclesEnv(seed=3, min_cycles=2, max_cycles=4)
+    try:
+        seen = set()
+        for _ in range(30):
+            observation, _ = env.reset()
+            seen.add(env.last_cycles)
+            assert observation.shape == env.observation_space.shape
+            assert np.isfinite(observation).all()
+        assert seen == {2, 3, 4}, f"sampling missed counts: {sorted(seen)}"
+    finally:
+        env.close()

@@ -782,3 +782,51 @@ under the native rules — the first learned behaviour on this codebase that
 beats the deterministic planner. `metadata.json` for the run records git
 commit `20590ca65d3974b5776393bea9df33c55d34fd1d`, simulator SHA-256
 `c2cb578b875c7b9a…` and all hyper-parameters.
+
+## Opponent-count sweep and variadic-opponent PPO (2026-12-15)
+
+**Sweep first.** The 1M-step policy trained against exactly one opponent
+(`/tmp/ppo-run-1m`, seed 42, 2 cycles) was evaluated unchanged against more
+opponents on the same held-out seeds 9001–9005:
+
+| cycles | random | planner | learned (2-cycle policy) |
+| --- | --- | --- | --- |
+| 2 | +0.224 / 123.4 / 0 % | +0.184 / 119.4 / 0 % | +1.364 / 146.8 / 60 % |
+| 3 | +0.224 / 123.4 / 0 % | +0.184 / 119.4 / 0 % | +1.072 / 147.8 / 40 % |
+| 4 | +0.224 / 123.4 / 0 % | +0.184 / 119.4 / 0 % | +0.296 / 130.6 / 0 % |
+| 5 | +0.224 / 123.4 / 0 % | +0.150 / 116.0 / 0 % | +0.316 / 132.6 / 0 % |
+
+Mean reward / mean steps / win rate. Random and the deterministic planner keep
+identical figures across counts, so their trajectories never meet the added
+cycles before the agent crashes; the collapse at 4–5 opponents is the learned
+policy's, not the simulator's.
+
+**Training change.** `train_ppo.py --cycles-max N` samples the cycle count
+uniformly in `[--cycles, --cycles-max]` per episode. The native ABI owns one
+engine world per process, so each episode closes the current world and builds a
+fresh one with the sampled count — 0.007 s per create/close on this
+workstation, measured over five cycles. Episode seeds come from their own
+stream, independent of the policy seed. Metadata records `cycles_sampling`;
+evaluation runs once per count and writes `eval/eval-report-cycles<N>.json`
+alongside `eval/eval-report.json` for the minimum count.
+
+**Result.** 1M steps, seed 42, uniform[2,4] opponents, simulator SHA-256
+`c2cb578b…`, git commit `9c646fc`, wall 881 s:
+
+| cycles | planner | 2-cycle policy | variadic policy |
+| --- | --- | --- | --- |
+| 2 | +0.184 / 119.4 / 0 % | +1.364 / 146.8 / 60 % | **+2.178 / 167.8 / 100 %** |
+| 3 | +0.184 / 119.4 / 0 % | +1.072 / 147.8 / 40 % | **+2.228 / 172.8 / 100 %** |
+| 4 | +0.184 / 119.4 / 0 % | +0.296 / 130.6 / 0 % | **+2.244 / 174.4 / 100 %** |
+| 5 (never trained) | +0.150 / 116.0 / 0 % | +0.316 / 132.6 / 0 % | +0.090 / 110.0 / 0 % |
+
+The variadic policy wins all five held-out episodes at every count it was
+trained on and never dies there, where the fixed-opponent policy wins none at
+4–5 opponents and dies in every episode. A rerun of the final model at 3
+cycles reproduces +2.228 / 172.8 / 100 % exactly. At 5 cycles — one beyond the
+sampled range — it still dies in every episode, so the robustness is bounded by
+the training range and is not a general multi-opponent agent.
+
+**Coverage.** `test_variadic_training_env_samples_opponent_counts` resets the
+variadic env 30 times and requires all three counts to appear with a stable
+97-dimension observation; the full ML suite is 33 passing tests.

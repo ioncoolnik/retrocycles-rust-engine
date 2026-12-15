@@ -72,8 +72,35 @@ The run writes under `--out`:
 * `monitor.csv` — per-episode reward/length curve;
 * `eval/eval-report.json` — held-out seeds 9001–9005, random vs planner vs
   learned;
+* `eval/eval-report-cycles<N>.json` — the same report at each opponent count
+  above the minimum when `--cycles-max` was used;
 * `metadata.json` — seed, git commit, simulator SHA-256, hyper-parameters,
   library and Python versions, wall time.
+
+### Training against a varying number of opponents
+
+A policy trained against exactly one opponent degrades as opponents are
+added. `--cycles-max` samples the cycle count uniformly per episode, so one
+policy meets 2..N opponents:
+
+```python
+subprocess.run(
+    ["/opt/conda/bin/python", "integration/ml/train_ppo.py",
+     "--total-steps", "1_000_000",
+     "--cycles", "2", "--cycles-max", "4",
+     "--checkpoint-freq", "50_000",
+     "--out", "/kaggle/working/runs/ppo-arena-var",
+     "--seed", "42"],
+    cwd="/kaggle/working/repo", env=env, check=True,
+)
+```
+
+Each episode closes the previous engine world and builds a fresh one with the
+sampled count (the ABI owns one world per process), which costs about 7 ms per
+episode on the development workstation. Episode seeds come from their own
+stream, independent of the policy seed, and `metadata.json` records
+`cycles_sampling`. Evaluation then runs once per count in
+`[--cycles, --cycles-max]` and writes one report per count.
 
 ## 4. Resume after the 12-hour limit
 

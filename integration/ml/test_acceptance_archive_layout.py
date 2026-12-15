@@ -71,6 +71,15 @@ BUILD_CRITICAL = {
 
 # Authentic SDL 1.2.14 COPYING; provenance in integration/licenses/SDL-1.2.14-PROVENANCE.txt.
 SDL_COPYING_SHA256 = "bb117c0fbd7f57f64170b690285d7df07c2371b578e3b3cd3aa2e1155ef461a0"
+BUNDLED_LICENSES = {
+    "SDL-1.2.14-COPYING.txt": SDL_COPYING_SHA256,
+    "SDL_image-1.2.4-LGPL-2.0.txt": "a3317e252193a3d65734dd1af68da9956e50e04cd4827824b90765893886d0c4",
+    "SDL_mixer-1.2.6-LGPL-2.0.txt": "a3317e252193a3d65734dd1af68da9956e50e04cd4827824b90765893886d0c4",
+    "libiconv-1.9.1-GNU-Library-GPL-v2.txt": "d7bf9d064ac3e5840f9dd02422b7eeec4f1fd03f37fadbd043602be5e882304f",
+    "libxml2-2.6.20-MIT.txt": "013556ff1aa847ac0e365337321c200eee1c69051db8870db37002c852a4e98d",
+    "zlib-1.2.3.txt": "365db9b693fda6c66ddd97d81ae3eb17be32c890909553973a77439d85900494",
+    "IJG-JPEG-6b.txt": "4cf9c190f184019b61c36bcc49d4a24ffeb2a838c6f1690d6c4db14cfb2d0478",
+}
 
 
 def archive_path() -> str:
@@ -155,3 +164,18 @@ def test_archive_ships_verified_sdl_license():
     digest = hashlib.sha256(data).hexdigest()
     assert digest == SDL_COPYING_SHA256, f"{rel} in archive has sha256 {digest}"
     assert b"GNU LESSER GENERAL PUBLIC LICENSE" in data
+
+
+def test_archive_ships_bundled_licenses_and_provenance():
+    path = archive_path()
+    with zipfile.ZipFile(path) as zf:
+        top = top_level_entry(zf)
+        provenance = zf.read(posixpath.join(top, "integration/licenses/SOURCE-PROVENANCE.md"))
+        sdl_provenance = zf.read(posixpath.join(top, "integration/licenses/SDL-1.2.14-PROVENANCE.txt"))
+        for name, expected in BUNDLED_LICENSES.items():
+            rel = posixpath.join(top, "integration/licenses", name)
+            actual = hashlib.sha256(zf.read(rel)).hexdigest()
+            assert actual == expected, f"{rel}: sha256={actual}, expected {expected}"
+            assert name.encode() in provenance + sdl_provenance
+            assert expected.encode() in provenance + sdl_provenance
+        assert posixpath.join(top, "integration/licenses/libiconv-1.9.1-LGPL-2.1.txt") not in zf.namelist()

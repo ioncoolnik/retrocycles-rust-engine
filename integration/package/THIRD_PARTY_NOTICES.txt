@@ -20,7 +20,7 @@ The Windows client dynamically loads these open-source runtime components:
 * SDL 1.2.14 - GNU LGPL 2.1-or-later
 * SDL_image 1.2.4 - GNU Library GPL 2-or-later
 * SDL_mixer 1.2.6 - GNU Library GPL 2-or-later
-* GNU libiconv 1.9.1 - GNU LGPL 2.1-or-later
+* GNU libiconv 1.9.1 - GNU Library GPL 2-or-later
 * libxml2 2.6.20 - MIT license
 * libpng 1.2.8 - libpng license
 * zlib 1.2.3 - zlib license

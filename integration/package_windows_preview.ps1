@@ -12,8 +12,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string] $WinlibsRoot,
 
-    [Parameter(Mandatory = $true)]
-    [string] $ThirdPartySourceRoot,
+    [string] $ThirdPartySourceRoot = '',
 
     [Parameter(Mandatory = $true)]
     [string] $OutputDirectory,
@@ -27,10 +26,20 @@ $client = (Resolve-Path -LiteralPath $ClientExe).Path
 $runtime = (Resolve-Path -LiteralPath $RuntimeRoot).Path
 $source = (Resolve-Path -LiteralPath $OriginalSourceRoot).Path
 $winlibs = (Resolve-Path -LiteralPath $WinlibsRoot).Path
-$thirdParty = (Resolve-Path -LiteralPath $ThirdPartySourceRoot).Path
+$thirdParty = if ($ThirdPartySourceRoot -and (Test-Path -LiteralPath $ThirdPartySourceRoot -PathType Container)) { (Resolve-Path -LiteralPath $ThirdPartySourceRoot).Path } else { $null }
 $output = [System.IO.Path]::GetFullPath($OutputDirectory)
 $scriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $templateRoot = Join-Path $scriptRoot 'package'
+$bundledLicenses = Join-Path $scriptRoot 'licenses'
+function Resolve-ThirdPartyLicense([string]$BundledName, [string]$ExtractedName) {
+    $bundled = Join-Path $bundledLicenses $BundledName
+    if (Test-Path -LiteralPath $bundled -PathType Leaf) { return $bundled }
+    if ($thirdParty) {
+        $fallback = Join-Path $thirdParty $ExtractedName
+        if (Test-Path -LiteralPath $fallback -PathType Leaf) { return $fallback }
+    }
+    throw "Missing license $BundledName; provide it under integration/licenses or via -ThirdPartySourceRoot ($ExtractedName)."
+}
 $stage = Join-Path $output $PackageName
 $zip = Join-Path $output ($PackageName + '.zip')
 
@@ -98,17 +107,13 @@ Copy-Item -LiteralPath (Join-Path $source 'COPYING.txt') -Destination (Join-Path
 Copy-Item -LiteralPath (Join-Path $source 'AUTHORS') -Destination (Join-Path $stage 'licenses\AUTHORS.txt')
 # The verified SDL 1.2.14 license (see licenses/SDL-1.2.14-PROVENANCE.txt) ships
 # with this script, so the package does not depend on an extracted SDL source tree.
-$sdlLicense = Join-Path $scriptRoot 'licenses\SDL-1.2.14-COPYING.txt'
-if (-not (Test-Path -LiteralPath $sdlLicense)) {
-    $sdlLicense = Join-Path $thirdParty 'SDL-1.2.14\COPYING'
-}
-Copy-Item -LiteralPath $sdlLicense -Destination (Join-Path $stage 'licenses\SDL-1.2.14-LGPL-2.1.txt')
-Copy-Item -LiteralPath (Join-Path $thirdParty 'SDL_image-1.2.4\COPYING') -Destination (Join-Path $stage 'licenses\SDL_image-1.2.4-LGPL-2.0.txt')
-Copy-Item -LiteralPath (Join-Path $thirdParty 'SDL_mixer-1.2.6\COPYING') -Destination (Join-Path $stage 'licenses\SDL_mixer-1.2.6-LGPL-2.0.txt')
-Copy-Item -LiteralPath (Join-Path $thirdParty 'libiconv-1.9.1\COPYING.LIB') -Destination (Join-Path $stage 'licenses\libiconv-1.9.1-LGPL-2.1.txt')
-Copy-Item -LiteralPath (Join-Path $thirdParty 'libxml2-2.6.20\Copyright') -Destination (Join-Path $stage 'licenses\libxml2-2.6.20-MIT.txt')
-Copy-Item -LiteralPath (Join-Path $thirdParty 'zlib-1.2.3\README') -Destination (Join-Path $stage 'licenses\zlib-1.2.3.txt')
-Copy-Item -LiteralPath (Join-Path $thirdParty 'jpeg-6b\README') -Destination (Join-Path $stage 'licenses\IJG-JPEG-6b.txt')
+Copy-Item -LiteralPath (Resolve-ThirdPartyLicense 'SDL-1.2.14-COPYING.txt' 'SDL-1.2.14\COPYING') -Destination (Join-Path $stage 'licenses\SDL-1.2.14-LGPL-2.1.txt')
+Copy-Item -LiteralPath (Resolve-ThirdPartyLicense 'SDL_image-1.2.4-LGPL-2.0.txt' 'SDL_image-1.2.4\COPYING') -Destination (Join-Path $stage 'licenses\SDL_image-1.2.4-LGPL-2.0.txt')
+Copy-Item -LiteralPath (Resolve-ThirdPartyLicense 'SDL_mixer-1.2.6-LGPL-2.0.txt' 'SDL_mixer-1.2.6\COPYING') -Destination (Join-Path $stage 'licenses\SDL_mixer-1.2.6-LGPL-2.0.txt')
+Copy-Item -LiteralPath (Resolve-ThirdPartyLicense 'libiconv-1.9.1-GNU-Library-GPL-v2.txt' 'libiconv-1.9.1\COPYING.LIB') -Destination (Join-Path $stage 'licenses\libiconv-1.9.1-GNU-Library-GPL-v2.txt')
+Copy-Item -LiteralPath (Resolve-ThirdPartyLicense 'libxml2-2.6.20-MIT.txt' 'libxml2-2.6.20\Copyright') -Destination (Join-Path $stage 'licenses\libxml2-2.6.20-MIT.txt')
+Copy-Item -LiteralPath (Resolve-ThirdPartyLicense 'zlib-1.2.3.txt' 'zlib-1.2.3\README') -Destination (Join-Path $stage 'licenses\zlib-1.2.3.txt')
+Copy-Item -LiteralPath (Resolve-ThirdPartyLicense 'IJG-JPEG-6b.txt' 'jpeg-6b\README') -Destination (Join-Path $stage 'licenses\IJG-JPEG-6b.txt')
 
 $pngHeader = Join-Path $winlibs 'SDL_image\VisualC\graphics\include\png.h'
 $pngLines = Get-Content -LiteralPath $pngHeader

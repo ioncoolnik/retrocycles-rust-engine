@@ -1,0 +1,7 @@
+SDL-1.2.14-COPYING.txt -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+SDL_image-1.2.4-LGPL-2.0.txt -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+SDL_mixer-1.2.6-LGPL-2.0.txt -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+libiconv-1.9.1-GNU-Library-GPL-v2.txt -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+libxml2-2.6.20-MIT.txt -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+zlib-1.2.3.txt -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof
+IJG-JPEG-6b.txt -text whitespace=-blank-at-eol,-space-before-tab,-blank-at-eof

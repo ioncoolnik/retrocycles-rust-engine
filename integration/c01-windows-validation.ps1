@@ -513,13 +513,18 @@ try {
     # ---------------------------------------------------- step 7: package for capture
     Push-Location $tree
     try {
-        ./integration/package_windows_preview.ps1 `
-            -ClientExe build/integrated-client/Retrocycles.exe `
-            -RuntimeRoot upstream/runtime `
-            -OriginalSourceRoot upstream/armagetronad `
-            -WinlibsRoot upstream/winlibs `
-            -ThirdPartySourceRoot upstream/third-party/extracted `
-            -OutputDirectory dist 2>&1 | Tee-Object -FilePath (Join-Path $logDir 'package.txt')
+        $bundledLicenseNames = @('SDL-1.2.14-COPYING.txt', 'SDL_image-1.2.4-LGPL-2.0.txt', 'SDL_mixer-1.2.6-LGPL-2.0.txt', 'libiconv-1.9.1-GNU-Library-GPL-v2.txt', 'libxml2-2.6.20-MIT.txt', 'zlib-1.2.3.txt', 'IJG-JPEG-6b.txt')
+        $packageArguments = @{
+            ClientExe = 'build/integrated-client/Retrocycles.exe'
+            RuntimeRoot = 'upstream/runtime'
+            OriginalSourceRoot = 'upstream/armagetronad'
+            WinlibsRoot = 'upstream/winlibs'
+            OutputDirectory = 'dist'
+        }
+        if (@($bundledLicenseNames | Where-Object { -not (Test-Path -LiteralPath (Join-Path $tree "integration/licenses/$_") -PathType Leaf) }).Count -gt 0) {
+            $packageArguments['ThirdPartySourceRoot'] = 'upstream/third-party/extracted'
+        }
+        & ./integration/package_windows_preview.ps1 @packageArguments 2>&1 | Tee-Object -FilePath (Join-Path $logDir 'package.txt')
         if ($LASTEXITCODE -ne 0) { Record-Step 'package' 'FAIL' "exit $LASTEXITCODE" }
         # package_windows_preview.ps1 stages the package in dist/<PackageName>
         # and writes dist/<PackageName>.zip; the exe lives in the staged dir.

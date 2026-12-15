@@ -723,3 +723,45 @@ Autonomous Engineering Mandate supersedes it: RL training is authorised, and the
 native deterministic step API plus `integration/ml/` in this branch are the
 implementation of that mandate. Current status and evidence live in
 `docs/rl-authorization-20261215.md`.
+
+## 2026-12-15 — First genuine PPO training run over the native simulator
+
+Commit `723f55c` (this one). Training infrastructure and the first completed
+run, all on real `libc01sim.so` engine episodes — no fixture backend anywhere
+in the path:
+
+- `integration/ml/train_ppo.py` — SB3 PPO (MlpPolicy 64×64), Monitor logs,
+  checkpoints every 50 k steps, held-out evaluation and a `metadata.json`
+  recording seed, git commit, simulator SHA-256, hyper-parameters, versions.
+- `integration/ml/evaluate_policies.py` — held-out harness (seeds 9001–9005)
+  comparing random, the deterministic planner and the learned policy on full
+  episodes with win/death/truncation outcomes.
+- `integration/ml/planner_policy.py` — ctypes binding to the **real** Rust
+  planner (`arena_c01_steering_decide` from `c01_steering.rs`) through its C
+  ABI; no logic mirrored in Python. The stripped cdylib is committed at
+  `integration/ml/libretrocycles_arena_bridge.so` (2.6 MB) so evaluation does
+  not need a Rust toolchain.
+- `integration/headless/build_headless.sh` — built with
+  `-DDONTUSEMEMMANAGER`: the engine's custom heap replaced global
+  new/delete/malloc and corrupted glibc state in any process that also loaded
+  torch (abort with `free(): invalid pointer` in the SB3 initializer). With
+  the system allocator the two coexist and the full ML suite passes.
+- `docs/kaggle-ppo-training-workflow.md` — Kaggle session setup, checkpoint
+  resume across the 12-hour limit, acceptance criteria.
+
+Run evidence (seed 42, 150 000 steps, wall ~2 minutes on CPU):
+
+| Held-out policy | mean reward | mean steps | win rate |
+| --- | --- | --- | --- |
+| random | +0.224 | 123.4 | 0 % |
+| planner | +0.184 | 119.4 | 0 % |
+| learned (PPO) | **+0.760** | **146.8** | **20 %** |
+
+Checkpoint resume proven: `--resume checkpoints/rl-model_100000_steps.zip`
+continued training and re-evaluated cleanly (deterministic harness, identical
+eval numbers before and after the resume point).
+
+Checks on the final tree: `pytest test_native_sim.py test_arena_env.py
+test_rl_pipeline.py` → 32 passed, exit 0. The bridge suite keeps its 19
+pre-existing failures documented at the previous head (untouched by these
+Python-side changes; no Rust test was edited or skipped).

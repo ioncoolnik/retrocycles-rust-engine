@@ -1,6 +1,6 @@
-diff -ruN upstream/armagetronad/src/engine/eGrid.cpp ../source/upstream/armagetronad/src/engine/eGrid.cpp
---- a/upstream/armagetronad/src/engine/eGrid.cpp	2026-11-29 11:07:56.000000000 +0000
-+++ b/upstream/armagetronad/src/engine/eGrid.cpp	2026-12-15 01:28:01.465642823 +0000
+diff -ruN a/upstream/armagetronad/src/engine/eGrid.cpp b/upstream/armagetronad/src/engine/eGrid.cpp
+--- a/upstream/armagetronad/src/engine/eGrid.cpp	2026-12-15 01:55:01.383016285 +0000
++++ b/upstream/armagetronad/src/engine/eGrid.cpp	2026-12-15 01:55:01.389016228 +0000
 @@ -2078,6 +2078,10 @@
  
  eGrid* eGrid::CurrentGrid(){return currentGrid;}
@@ -12,9 +12,9 @@ diff -ruN upstream/armagetronad/src/engine/eGrid.cpp ../source/upstream/armagetr
  void eGrid::Create(){
      currentGrid = this;
  
-diff -ruN upstream/armagetronad/src/engine/eGrid.h ../source/upstream/armagetronad/src/engine/eGrid.h
---- a/upstream/armagetronad/src/engine/eGrid.h	2026-11-29 10:16:10.000000000 +0000
-+++ b/upstream/armagetronad/src/engine/eGrid.h	2026-12-15 01:27:54.718703657 +0000
+diff -ruN a/upstream/armagetronad/src/engine/eGrid.h b/upstream/armagetronad/src/engine/eGrid.h
+--- a/upstream/armagetronad/src/engine/eGrid.h	2026-12-15 01:55:01.415015979 +0000
++++ b/upstream/armagetronad/src/engine/eGrid.h	2026-12-15 01:55:01.423015903 +0000
 @@ -130,6 +130,9 @@
  
      // get the currently active grid (OBSOLETE)
@@ -25,9 +25,9 @@ diff -ruN upstream/armagetronad/src/engine/eGrid.h ../source/upstream/armagetron
  
      /*
        void ResetVisibles(int viewer);  // reset the visibility information
-diff -ruN upstream/armagetronad/src/engine/eWall.h ../source/upstream/armagetronad/src/engine/eWall.h
---- a/upstream/armagetronad/src/engine/eWall.h	2026-11-29 10:16:10.000000000 +0000
-+++ b/upstream/armagetronad/src/engine/eWall.h	2026-12-15 01:31:03.954999852 +0000
+diff -ruN a/upstream/armagetronad/src/engine/eWall.h b/upstream/armagetronad/src/engine/eWall.h
+--- a/upstream/armagetronad/src/engine/eWall.h	2026-12-15 01:55:01.449015655 +0000
++++ b/upstream/armagetronad/src/engine/eWall.h	2026-12-15 01:55:01.457015579 +0000
 @@ -102,6 +102,9 @@
  public:
      int id;
@@ -38,9 +38,9 @@ diff -ruN upstream/armagetronad/src/engine/eWall.h ../source/upstream/armagetron
      eWall(eGrid *grid);
  
      /*
-diff -ruN upstream/armagetronad/src/tools/tRandom.cpp ../source/upstream/armagetronad/src/tools/tRandom.cpp
---- a/upstream/armagetronad/src/tools/tRandom.cpp	2026-11-29 10:16:10.000000000 +0000
-+++ b/upstream/armagetronad/src/tools/tRandom.cpp	2026-12-15 00:39:11.952913227 +0000
+diff -ruN a/upstream/armagetronad/src/tools/tRandom.cpp b/upstream/armagetronad/src/tools/tRandom.cpp
+--- a/upstream/armagetronad/src/tools/tRandom.cpp	2026-12-15 01:55:01.479015369 +0000
++++ b/upstream/armagetronad/src/tools/tRandom.cpp	2026-12-15 01:55:01.484015321 +0000
 @@ -182,6 +182,25 @@
  //!
  // *******************************************************************************************
@@ -67,9 +67,9 @@ diff -ruN upstream/armagetronad/src/tools/tRandom.cpp ../source/upstream/armaget
  tReproducibleRandomizer::tReproducibleRandomizer( void )
  {
      // generate random seeds with standard random generator
-diff -ruN upstream/armagetronad/src/tools/tRandom.h ../source/upstream/armagetronad/src/tools/tRandom.h
---- a/upstream/armagetronad/src/tools/tRandom.h	2026-11-29 10:16:10.000000000 +0000
-+++ b/upstream/armagetronad/src/tools/tRandom.h	2026-12-15 00:38:58.760023453 +0000
+diff -ruN a/upstream/armagetronad/src/tools/tRandom.h b/upstream/armagetronad/src/tools/tRandom.h
+--- a/upstream/armagetronad/src/tools/tRandom.h	2026-12-15 01:55:01.506015111 +0000
++++ b/upstream/armagetronad/src/tools/tRandom.h	2026-12-15 01:55:01.511015063 +0000
 @@ -64,6 +64,10 @@
      ~tReproducibleRandomizer ()                      ;   //!< destructor
  
@@ -81,9 +81,9 @@ diff -ruN upstream/armagetronad/src/tools/tRandom.h ../source/upstream/armagetro
  private:
      virtual unsigned int GetRawRand()                ;   //!< returns a raw random number
  
-diff -ruN upstream/armagetronad/src/tools/tSysTime.cpp ../source/upstream/armagetronad/src/tools/tSysTime.cpp
---- a/upstream/armagetronad/src/tools/tSysTime.cpp	2026-11-29 10:16:10.000000000 +0000
-+++ b/upstream/armagetronad/src/tools/tSysTime.cpp	2026-12-15 01:17:40.225291687 +0000
+diff -ruN a/upstream/armagetronad/src/tools/tSysTime.cpp b/upstream/armagetronad/src/tools/tSysTime.cpp
+--- a/upstream/armagetronad/src/tools/tSysTime.cpp	2026-12-15 01:55:01.529014892 +0000
++++ b/upstream/armagetronad/src/tools/tSysTime.cpp	2026-12-15 01:55:01.534014844 +0000
 @@ -198,6 +198,10 @@
  
  #include <sys/time.h>
@@ -144,9 +144,9 @@ diff -ruN upstream/armagetronad/src/tools/tSysTime.cpp ../source/upstream/armage
      return ( timeRelative.seconds + timeRelative.microseconds*1E-6 ) * st_timeFactor;
  }
  
-diff -ruN upstream/armagetronad/src/tools/tSysTime.h ../source/upstream/armagetronad/src/tools/tSysTime.h
---- a/upstream/armagetronad/src/tools/tSysTime.h	2026-11-29 10:16:10.000000000 +0000
-+++ b/upstream/armagetronad/src/tools/tSysTime.h	2026-12-15 00:36:08.421431449 +0000
+diff -ruN a/upstream/armagetronad/src/tools/tSysTime.h b/upstream/armagetronad/src/tools/tSysTime.h
+--- a/upstream/armagetronad/src/tools/tSysTime.h	2026-12-15 01:55:01.552014672 +0000
++++ b/upstream/armagetronad/src/tools/tSysTime.h	2026-12-15 01:55:01.557014625 +0000
 @@ -35,4 +35,11 @@
  void tDelay( int usecdelay );                 //! delays for the specified number of microseconds
  void tDelayForce( int usecdelay );            //! delays for the specified number of microseconds, even when playing back
@@ -159,9 +159,9 @@ diff -ruN upstream/armagetronad/src/tools/tSysTime.h ../source/upstream/armagetr
 +bool tSimClockEngaged();                      //! whether the simulated clock is engaged
 +
  #endif
-diff -ruN upstream/armagetronad/src/tron/gArena.cpp ../source/upstream/armagetronad/src/tron/gArena.cpp
---- a/upstream/armagetronad/src/tron/gArena.cpp	2026-11-29 10:16:10.000000000 +0000
-+++ b/upstream/armagetronad/src/tron/gArena.cpp	2026-12-15 01:28:01.465642823 +0000
+diff -ruN a/upstream/armagetronad/src/tron/gArena.cpp b/upstream/armagetronad/src/tron/gArena.cpp
+--- a/upstream/armagetronad/src/tron/gArena.cpp	2026-12-15 01:55:01.577014434 +0000
++++ b/upstream/armagetronad/src/tron/gArena.cpp	2026-12-15 01:55:01.582014386 +0000
 @@ -53,6 +53,10 @@
  }
  
@@ -186,9 +186,9 @@ diff -ruN upstream/armagetronad/src/tron/gArena.cpp ../source/upstream/armagetro
          REAL newDanger = spawnPoints(i)->Danger();
          if (newDanger < mindanger - EPS )
          {
-diff -ruN upstream/armagetronad/src/tron/gArena.h ../source/upstream/armagetronad/src/tron/gArena.h
---- a/upstream/armagetronad/src/tron/gArena.h	2026-11-29 10:16:10.000000000 +0000
-+++ b/upstream/armagetronad/src/tron/gArena.h	2026-12-15 01:27:54.717703667 +0000
+diff -ruN a/upstream/armagetronad/src/tron/gArena.h b/upstream/armagetronad/src/tron/gArena.h
+--- a/upstream/armagetronad/src/tron/gArena.h	2026-12-15 01:55:01.600014214 +0000
++++ b/upstream/armagetronad/src/tron/gArena.h	2026-12-15 01:55:01.604014176 +0000
 @@ -63,8 +63,14 @@
  
      void RemoveAllSpawn();
@@ -204,9 +204,9 @@ diff -ruN upstream/armagetronad/src/tron/gArena.h ../source/upstream/armagetrona
  };
  
  #endif
-diff -ruN upstream/armagetronad/src/tron/gCycle.cpp ../source/upstream/armagetronad/src/tron/gCycle.cpp
---- a/upstream/armagetronad/src/tron/gCycle.cpp	2026-12-12 16:08:04.000000000 +0000
-+++ b/upstream/armagetronad/src/tron/gCycle.cpp	2026-12-15 01:07:35.623009121 +0000
+diff -ruN a/upstream/armagetronad/src/tron/gCycle.cpp b/upstream/armagetronad/src/tron/gCycle.cpp
+--- a/upstream/armagetronad/src/tron/gCycle.cpp	2026-12-15 01:55:01.622014004 +0000
++++ b/upstream/armagetronad/src/tron/gCycle.cpp	2026-12-15 01:55:01.627013957 +0000
 @@ -33,6 +33,7 @@
  #include "rTexture.h"
  #include "eTimer.h"
@@ -227,9 +227,9 @@ diff -ruN upstream/armagetronad/src/tron/gCycle.cpp ../source/upstream/armagetro
      {
          keep = this;
  
-diff -ruN upstream/armagetronad/src/tron/gGame.cpp ../source/upstream/armagetronad/src/tron/gGame.cpp
---- a/upstream/armagetronad/src/tron/gGame.cpp	2026-12-13 12:27:04.000000000 +0000
-+++ b/upstream/armagetronad/src/tron/gGame.cpp	2026-12-15 01:35:34.931566749 +0000
+diff -ruN a/upstream/armagetronad/src/tron/gGame.cpp b/upstream/armagetronad/src/tron/gGame.cpp
+--- a/upstream/armagetronad/src/tron/gGame.cpp	2026-12-15 01:55:01.646013775 +0000
++++ b/upstream/armagetronad/src/tron/gGame.cpp	2026-12-15 01:55:01.651013727 +0000
 @@ -1490,6 +1490,23 @@
          {
              eTeam *team = eTeam::teams(t);
@@ -312,9 +312,9 @@ diff -ruN upstream/armagetronad/src/tron/gGame.cpp ../source/upstream/armagetron
 +        sg_copySettings();
 +    }
 +}
-diff -ruN upstream/armagetronad/src/tron/gGame.h ../source/upstream/armagetronad/src/tron/gGame.h
---- a/upstream/armagetronad/src/tron/gGame.h	2026-11-29 10:16:10.000000000 +0000
-+++ b/upstream/armagetronad/src/tron/gGame.h	2026-12-15 01:30:13.844450574 +0000
+diff -ruN a/upstream/armagetronad/src/tron/gGame.h b/upstream/armagetronad/src/tron/gGame.h
+--- a/upstream/armagetronad/src/tron/gGame.h	2026-12-15 01:55:01.672013527 +0000
++++ b/upstream/armagetronad/src/tron/gGame.h	2026-12-15 01:55:01.678013470 +0000
 @@ -97,7 +97,18 @@
      virtual void Timestep(REAL time,bool cam=false); // do all the world simulation
      virtual void Analysis(REAL time); // do we have a winner?

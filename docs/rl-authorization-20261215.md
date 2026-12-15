@@ -20,9 +20,11 @@ they are historical records, not current policy.
   fixed timestep over an injected clock, and extracts ABI-v2 observations.
 - `integration/headless/upstream-sim-seam.patch` — the twelve engine files the
   host needs (`tSysTime.{h,cpp}`, `tRandom.{h,cpp}`, `eGrid.{h,cpp}`,
-  `eWall.h`, `gArena.{h,cpp}`, `gCycle.cpp`, `gGame.{h,cpp}`). Apply with
-  `patch -p3 --fuzz=0` from the directory that contains `src/` (equivalently
-  `patch -p1` inside the tree that contains `upstream/armagetronad`).
+  `eWall.h`, `gArena.{h,cpp}`, `gCycle.cpp`, `gGame.{h,cpp}`). It carries the
+  engine checkout's CRLF line endings, so apply it to an unmodified checkout
+  with `patch -p1 --fuzz=0` from the directory that contains `upstream/`.
+  Verified: applies to a pristine checkout with `rc=0` and reproduces the
+  twelve files byte-for-byte.
 - `integration/ml/arena_native.py` — ctypes binding (`NativeSim`, `NativeBackend`,
   `make_env`, `observation_mapping`).
 - `integration/ml/arena_env.py` — `ArenaCyclesEnv`, a gymnasium environment that

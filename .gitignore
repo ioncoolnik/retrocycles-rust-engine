@@ -33,3 +33,9 @@ __pycache__/
 *.py[cod]
 /.cargo/credentials
 /.cargo/credentials.toml
+
+# Unstripped Rust build artifacts (the stripped planner cdylib under
+# integration/ml/ is committed on purpose so evaluation needs no Rust build)
+/integration/bridge/target/
+*.so
+!/integration/ml/libretrocycles_arena_bridge.so

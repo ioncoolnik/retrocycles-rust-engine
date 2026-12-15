@@ -1,0 +1,1267 @@
+{
+  "seeds": [
+    8001,
+    8002,
+    8003,
+    8004,
+    8005,
+    8006,
+    8007,
+    8008,
+    8009,
+    8010
+  ],
+  "cycles": 2,
+  "opponents": "competitive",
+  "policies": {
+    "random": {
+      "episodes": [
+        {
+          "seed": 8001,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 120,
+          "reward": 0.19,
+          "outcome": "death",
+          "final_time": 12.0,
+          "territory": 52.4,
+          "territory_share": 0.037,
+          "decision_us": 5.59,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8002,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 130,
+          "reward": 0.29,
+          "outcome": "death",
+          "final_time": 13.0,
+          "territory": 80.0,
+          "territory_share": 0.0544,
+          "decision_us": 4.93,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8003,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 114,
+          "reward": 0.13,
+          "outcome": "death",
+          "final_time": 11.400001,
+          "territory": 34.3,
+          "territory_share": 0.0249,
+          "decision_us": 4.73,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8004,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 135,
+          "reward": 0.34,
+          "outcome": "death",
+          "final_time": 13.5,
+          "territory": 94.1,
+          "territory_share": 0.0627,
+          "decision_us": 5.81,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8005,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 118,
+          "reward": 0.17,
+          "outcome": "death",
+          "final_time": 11.8,
+          "territory": 45.7,
+          "territory_share": 0.0326,
+          "decision_us": 5.37,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8006,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 131,
+          "reward": 0.3,
+          "outcome": "death",
+          "final_time": 13.1,
+          "territory": 82.7,
+          "territory_share": 0.056,
+          "decision_us": 4.89,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8007,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 147,
+          "reward": 0.46,
+          "outcome": "death",
+          "final_time": 14.7,
+          "territory": 127.8,
+          "territory_share": 0.0814,
+          "decision_us": 6.48,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8008,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 122,
+          "reward": 0.21,
+          "outcome": "death",
+          "final_time": 12.2,
+          "territory": 56.8,
+          "territory_share": 0.0399,
+          "decision_us": 5.33,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8009,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 112,
+          "reward": 0.11,
+          "outcome": "death",
+          "final_time": 11.2,
+          "territory": 29.0,
+          "territory_share": 0.0212,
+          "decision_us": 7.14,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8010,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 128,
+          "reward": 0.27,
+          "outcome": "death",
+          "final_time": 12.8,
+          "territory": 73.2,
+          "territory_share": 0.0502,
+          "decision_us": 4.78,
+          "survivors": 1,
+          "eliminated": 1
+        }
+      ],
+      "mean_reward": 0.247,
+      "mean_steps": 125.7,
+      "mean_territory": 67.6,
+      "mean_territory_share": 0.046,
+      "mean_decision_us": 5.5,
+      "mean_eliminated": 1.0,
+      "win_rate": 0.0,
+      "death_rate": 1.0,
+      "truncation_rate": 0.0,
+      "win_rate_ci": [
+        0.0,
+        0.2775
+      ],
+      "mean_steps_ci": [
+        119.7,
+        132.4
+      ]
+    },
+    "planner": {
+      "episodes": [
+        {
+          "seed": 8001,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 115,
+          "reward": 0.14,
+          "outcome": "death",
+          "final_time": 11.5,
+          "territory": 37.6,
+          "territory_share": 0.0272,
+          "decision_us": 11.33,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8002,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 141,
+          "reward": 0.4,
+          "outcome": "death",
+          "final_time": 14.1,
+          "territory": 108.8,
+          "territory_share": 0.071,
+          "decision_us": 12.82,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8003,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 115,
+          "reward": 0.14,
+          "outcome": "death",
+          "final_time": 11.5,
+          "territory": 37.6,
+          "territory_share": 0.0272,
+          "decision_us": 13.22,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8004,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 139,
+          "reward": 0.38,
+          "outcome": "death",
+          "final_time": 13.900001,
+          "territory": 103.4,
+          "territory_share": 0.0679,
+          "decision_us": 14.6,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8005,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 116,
+          "reward": 0.15,
+          "outcome": "death",
+          "final_time": 11.6,
+          "territory": 40.4,
+          "territory_share": 0.029,
+          "decision_us": 12.4,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8006,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 141,
+          "reward": 0.4,
+          "outcome": "death",
+          "final_time": 14.1,
+          "territory": 108.8,
+          "territory_share": 0.071,
+          "decision_us": 12.2,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8007,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 115,
+          "reward": 0.14,
+          "outcome": "death",
+          "final_time": 11.5,
+          "territory": 37.6,
+          "territory_share": 0.0272,
+          "decision_us": 13.17,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8008,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 139,
+          "reward": 0.38,
+          "outcome": "death",
+          "final_time": 13.900001,
+          "territory": 103.4,
+          "territory_share": 0.0679,
+          "decision_us": 16.63,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8009,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 117,
+          "reward": 0.16,
+          "outcome": "death",
+          "final_time": 11.7,
+          "territory": 43.2,
+          "territory_share": 0.0309,
+          "decision_us": 11.45,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8010,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 142,
+          "reward": 0.41,
+          "outcome": "death",
+          "final_time": 14.2,
+          "territory": 111.6,
+          "territory_share": 0.0725,
+          "decision_us": 12.77,
+          "survivors": 1,
+          "eliminated": 1
+        }
+      ],
+      "mean_reward": 0.27,
+      "mean_steps": 128.0,
+      "mean_territory": 73.2,
+      "mean_territory_share": 0.0492,
+      "mean_decision_us": 13.06,
+      "mean_eliminated": 1.0,
+      "win_rate": 0.0,
+      "death_rate": 1.0,
+      "truncation_rate": 0.0,
+      "win_rate_ci": [
+        0.0,
+        0.2775
+      ],
+      "mean_steps_ci": [
+        120.3,
+        135.6
+      ]
+    },
+    "learned": {
+      "episodes": [
+        {
+          "seed": 8001,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 119,
+          "reward": 0.18,
+          "outcome": "death",
+          "final_time": 11.900001,
+          "territory": 291.8,
+          "territory_share": 0.1769,
+          "decision_us": 203.74,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8002,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 175,
+          "reward": 0.74,
+          "outcome": "death",
+          "final_time": 17.5,
+          "territory": 222.1,
+          "territory_share": 0.127,
+          "decision_us": 198.6,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8003,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 117,
+          "reward": 0.16,
+          "outcome": "death",
+          "final_time": 11.7,
+          "territory": 291.7,
+          "territory_share": 0.1775,
+          "decision_us": 264.93,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8004,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 176,
+          "reward": 0.75,
+          "outcome": "death",
+          "final_time": 17.6,
+          "territory": 222.9,
+          "territory_share": 0.1456,
+          "decision_us": 202.36,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8005,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 241,
+          "reward": 1.4,
+          "outcome": "death",
+          "final_time": 24.1,
+          "territory": 415.6,
+          "territory_share": 0.211,
+          "decision_us": 238.46,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8006,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 176,
+          "reward": 0.75,
+          "outcome": "death",
+          "final_time": 17.6,
+          "territory": 224.7,
+          "territory_share": 0.1281,
+          "decision_us": 245.45,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8007,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 117,
+          "reward": 0.16,
+          "outcome": "death",
+          "final_time": 11.7,
+          "territory": 291.3,
+          "territory_share": 0.1773,
+          "decision_us": 229.36,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8008,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 141,
+          "reward": 0.4,
+          "outcome": "death",
+          "final_time": 14.1,
+          "territory": 347.7,
+          "territory_share": 0.1962,
+          "decision_us": 256.44,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8009,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 120,
+          "reward": 0.19,
+          "outcome": "death",
+          "final_time": 12.0,
+          "territory": 290.7,
+          "territory_share": 0.176,
+          "decision_us": 297.44,
+          "survivors": 1,
+          "eliminated": 1
+        },
+        {
+          "seed": 8010,
+          "cycles": 2,
+          "opponents": "competitive",
+          "steps": 123,
+          "reward": 0.22,
+          "outcome": "death",
+          "final_time": 12.3,
+          "territory": 65.3,
+          "territory_share": 0.0454,
+          "decision_us": 200.99,
+          "survivors": 1,
+          "eliminated": 1
+        }
+      ],
+      "mean_reward": 0.495,
+      "mean_steps": 150.5,
+      "mean_territory": 266.4,
+      "mean_territory_share": 0.1561,
+      "mean_decision_us": 233.78,
+      "mean_eliminated": 1.0,
+      "win_rate": 0.0,
+      "death_rate": 1.0,
+      "truncation_rate": 0.0,
+      "win_rate_ci": [
+        0.0,
+        0.2775
+      ],
+      "mean_steps_ci": [
+        128.195,
+        177.9
+      ]
+    }
+  },
+  "heldout": {
+    "cycles6-mixed": {
+      "random": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 6,
+            "opponents": "mixed",
+            "steps": 135,
+            "reward": 0.34,
+            "outcome": "death",
+            "final_time": 13.5,
+            "territory": 93.0,
+            "territory_share": 0.0404,
+            "decision_us": 4.87,
+            "survivors": 5,
+            "eliminated": 1
+          },
+          {
+            "seed": 9102,
+            "cycles": 6,
+            "opponents": "mixed",
+            "steps": 125,
+            "reward": 0.24,
+            "outcome": "death",
+            "final_time": 12.5,
+            "territory": 65.3,
+            "territory_share": 0.0246,
+            "decision_us": 4.8,
+            "survivors": 5,
+            "eliminated": 1
+          },
+          {
+            "seed": 9103,
+            "cycles": 6,
+            "opponents": "mixed",
+            "steps": 120,
+            "reward": 0.19,
+            "outcome": "death",
+            "final_time": 12.0,
+            "territory": 51.4,
+            "territory_share": 0.0216,
+            "decision_us": 7.02,
+            "survivors": 5,
+            "eliminated": 1
+          }
+        ],
+        "mean_reward": 0.256667,
+        "mean_steps": 126.667,
+        "mean_territory": 69.9,
+        "mean_territory_share": 0.0289,
+        "mean_decision_us": 5.56,
+        "mean_eliminated": 1.0,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          120.0,
+          135.0
+        ]
+      },
+      "planner": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 6,
+            "opponents": "mixed",
+            "steps": 122,
+            "reward": 0.21,
+            "outcome": "death",
+            "final_time": 12.2,
+            "territory": 56.4,
+            "territory_share": 0.0258,
+            "decision_us": 12.96,
+            "survivors": 4,
+            "eliminated": 2
+          },
+          {
+            "seed": 9102,
+            "cycles": 6,
+            "opponents": "mixed",
+            "steps": 125,
+            "reward": 0.24,
+            "outcome": "death",
+            "final_time": 12.5,
+            "territory": 63.2,
+            "territory_share": 0.0239,
+            "decision_us": 14.57,
+            "survivors": 5,
+            "eliminated": 1
+          },
+          {
+            "seed": 9103,
+            "cycles": 6,
+            "opponents": "mixed",
+            "steps": 117,
+            "reward": 0.16,
+            "outcome": "death",
+            "final_time": 11.7,
+            "territory": 43.1,
+            "territory_share": 0.0183,
+            "decision_us": 12.24,
+            "survivors": 5,
+            "eliminated": 1
+          }
+        ],
+        "mean_reward": 0.203333,
+        "mean_steps": 121.333,
+        "mean_territory": 54.2,
+        "mean_territory_share": 0.0227,
+        "mean_decision_us": 13.26,
+        "mean_eliminated": 1.33,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          117.0,
+          125.0
+        ]
+      },
+      "learned": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 6,
+            "opponents": "mixed",
+            "steps": 144,
+            "reward": 0.43,
+            "outcome": "death",
+            "final_time": 14.400001,
+            "territory": 124.3,
+            "territory_share": 0.0532,
+            "decision_us": 257.4,
+            "survivors": 4,
+            "eliminated": 2
+          },
+          {
+            "seed": 9102,
+            "cycles": 6,
+            "opponents": "mixed",
+            "steps": 112,
+            "reward": 0.11,
+            "outcome": "death",
+            "final_time": 11.2,
+            "territory": 29.7,
+            "territory_share": 0.0115,
+            "decision_us": 229.67,
+            "survivors": 5,
+            "eliminated": 1
+          },
+          {
+            "seed": 9103,
+            "cycles": 6,
+            "opponents": "mixed",
+            "steps": 166,
+            "reward": 0.65,
+            "outcome": "death",
+            "final_time": 16.6,
+            "territory": 192.9,
+            "territory_share": 0.08,
+            "decision_us": 255.19,
+            "survivors": 2,
+            "eliminated": 4
+          }
+        ],
+        "mean_reward": 0.396667,
+        "mean_steps": 140.667,
+        "mean_territory": 115.6,
+        "mean_territory_share": 0.0482,
+        "mean_decision_us": 247.42,
+        "mean_eliminated": 2.33,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          112.0,
+          166.0
+        ]
+      }
+    },
+    "cycles7-mixed": {
+      "random": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 7,
+            "opponents": "mixed",
+            "steps": 111,
+            "reward": 0.1,
+            "outcome": "death",
+            "final_time": 11.1,
+            "territory": 25.8,
+            "territory_share": 0.0102,
+            "decision_us": 4.78,
+            "survivors": 6,
+            "eliminated": 1
+          },
+          {
+            "seed": 9102,
+            "cycles": 7,
+            "opponents": "mixed",
+            "steps": 106,
+            "reward": 0.05,
+            "outcome": "death",
+            "final_time": 10.6,
+            "territory": 12.5,
+            "territory_share": 0.0054,
+            "decision_us": 5.39,
+            "survivors": 6,
+            "eliminated": 1
+          },
+          {
+            "seed": 9103,
+            "cycles": 7,
+            "opponents": "mixed",
+            "steps": 117,
+            "reward": 0.16,
+            "outcome": "death",
+            "final_time": 11.7,
+            "territory": 42.4,
+            "territory_share": 0.0185,
+            "decision_us": 5.36,
+            "survivors": 6,
+            "eliminated": 1
+          }
+        ],
+        "mean_reward": 0.103333,
+        "mean_steps": 111.333,
+        "mean_territory": 26.9,
+        "mean_territory_share": 0.0114,
+        "mean_decision_us": 5.18,
+        "mean_eliminated": 1.0,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          106.0,
+          117.0
+        ]
+      },
+      "planner": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 7,
+            "opponents": "mixed",
+            "steps": 117,
+            "reward": 0.16,
+            "outcome": "death",
+            "final_time": 11.7,
+            "territory": 43.1,
+            "territory_share": 0.0174,
+            "decision_us": 18.32,
+            "survivors": 6,
+            "eliminated": 1
+          },
+          {
+            "seed": 9102,
+            "cycles": 7,
+            "opponents": "mixed",
+            "steps": 130,
+            "reward": 0.29,
+            "outcome": "death",
+            "final_time": 13.0,
+            "territory": 78.7,
+            "territory_share": 0.0317,
+            "decision_us": 14.94,
+            "survivors": 5,
+            "eliminated": 2
+          },
+          {
+            "seed": 9103,
+            "cycles": 7,
+            "opponents": "mixed",
+            "steps": 116,
+            "reward": 0.15,
+            "outcome": "death",
+            "final_time": 11.6,
+            "territory": 40.4,
+            "territory_share": 0.0177,
+            "decision_us": 14.82,
+            "survivors": 6,
+            "eliminated": 1
+          }
+        ],
+        "mean_reward": 0.2,
+        "mean_steps": 121.0,
+        "mean_territory": 54.1,
+        "mean_territory_share": 0.0223,
+        "mean_decision_us": 16.03,
+        "mean_eliminated": 1.33,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          116.0,
+          130.0
+        ]
+      },
+      "learned": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 7,
+            "opponents": "mixed",
+            "steps": 131,
+            "reward": 0.3,
+            "outcome": "death",
+            "final_time": 13.1,
+            "territory": 84.5,
+            "territory_share": 0.0338,
+            "decision_us": 241.88,
+            "survivors": 5,
+            "eliminated": 2
+          },
+          {
+            "seed": 9102,
+            "cycles": 7,
+            "opponents": "mixed",
+            "steps": 111,
+            "reward": 0.1,
+            "outcome": "death",
+            "final_time": 11.1,
+            "territory": 27.0,
+            "territory_share": 0.0103,
+            "decision_us": 222.75,
+            "survivors": 6,
+            "eliminated": 1
+          },
+          {
+            "seed": 9103,
+            "cycles": 7,
+            "opponents": "mixed",
+            "steps": 121,
+            "reward": 0.2,
+            "outcome": "death",
+            "final_time": 12.1,
+            "territory": 58.5,
+            "territory_share": 0.0287,
+            "decision_us": 270.59,
+            "survivors": 6,
+            "eliminated": 1
+          }
+        ],
+        "mean_reward": 0.2,
+        "mean_steps": 121.0,
+        "mean_territory": 56.7,
+        "mean_territory_share": 0.0243,
+        "mean_decision_us": 245.07,
+        "mean_eliminated": 1.33,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          111.0,
+          131.0
+        ]
+      }
+    },
+    "cycles5-avoider": {
+      "random": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 5,
+            "opponents": "avoider",
+            "steps": 117,
+            "reward": 0.16,
+            "outcome": "death",
+            "final_time": 11.7,
+            "territory": 43.3,
+            "territory_share": 0.0194,
+            "decision_us": 5.43,
+            "survivors": 4,
+            "eliminated": 1
+          },
+          {
+            "seed": 9102,
+            "cycles": 5,
+            "opponents": "avoider",
+            "steps": 135,
+            "reward": 0.34,
+            "outcome": "death",
+            "final_time": 13.5,
+            "territory": 93.4,
+            "territory_share": 0.0395,
+            "decision_us": 7.09,
+            "survivors": 3,
+            "eliminated": 2
+          },
+          {
+            "seed": 9103,
+            "cycles": 5,
+            "opponents": "avoider",
+            "steps": 120,
+            "reward": 0.19,
+            "outcome": "death",
+            "final_time": 12.0,
+            "territory": 51.3,
+            "territory_share": 0.0207,
+            "decision_us": 5.97,
+            "survivors": 4,
+            "eliminated": 1
+          }
+        ],
+        "mean_reward": 0.23,
+        "mean_steps": 124.0,
+        "mean_territory": 62.7,
+        "mean_territory_share": 0.0265,
+        "mean_decision_us": 6.16,
+        "mean_eliminated": 1.33,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          117.0,
+          135.0
+        ]
+      },
+      "planner": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 5,
+            "opponents": "avoider",
+            "steps": 116,
+            "reward": 0.15,
+            "outcome": "death",
+            "final_time": 11.6,
+            "territory": 40.4,
+            "territory_share": 0.0182,
+            "decision_us": 15.57,
+            "survivors": 4,
+            "eliminated": 1
+          },
+          {
+            "seed": 9102,
+            "cycles": 5,
+            "opponents": "avoider",
+            "steps": 122,
+            "reward": 0.21,
+            "outcome": "death",
+            "final_time": 12.2,
+            "territory": 56.8,
+            "territory_share": 0.0255,
+            "decision_us": 14.2,
+            "survivors": 4,
+            "eliminated": 1
+          },
+          {
+            "seed": 9103,
+            "cycles": 5,
+            "opponents": "avoider",
+            "steps": 123,
+            "reward": 0.22,
+            "outcome": "death",
+            "final_time": 12.3,
+            "territory": 59.6,
+            "territory_share": 0.026,
+            "decision_us": 14.09,
+            "survivors": 4,
+            "eliminated": 1
+          }
+        ],
+        "mean_reward": 0.193333,
+        "mean_steps": 120.333,
+        "mean_territory": 52.3,
+        "mean_territory_share": 0.0232,
+        "mean_decision_us": 14.62,
+        "mean_eliminated": 1.0,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          116.0,
+          123.0
+        ]
+      },
+      "learned": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 5,
+            "opponents": "avoider",
+            "steps": 118,
+            "reward": 0.17,
+            "outcome": "death",
+            "final_time": 11.8,
+            "territory": 47.8,
+            "territory_share": 0.0213,
+            "decision_us": 229.53,
+            "survivors": 4,
+            "eliminated": 1
+          },
+          {
+            "seed": 9102,
+            "cycles": 5,
+            "opponents": "avoider",
+            "steps": 117,
+            "reward": 0.16,
+            "outcome": "death",
+            "final_time": 11.7,
+            "territory": 44.1,
+            "territory_share": 0.0202,
+            "decision_us": 272.96,
+            "survivors": 4,
+            "eliminated": 1
+          },
+          {
+            "seed": 9103,
+            "cycles": 5,
+            "opponents": "avoider",
+            "steps": 128,
+            "reward": 0.27,
+            "outcome": "death",
+            "final_time": 12.8,
+            "territory": 77.7,
+            "territory_share": 0.0331,
+            "decision_us": 205.69,
+            "survivors": 4,
+            "eliminated": 1
+          }
+        ],
+        "mean_reward": 0.2,
+        "mean_steps": 121.0,
+        "mean_territory": 56.5,
+        "mean_territory_share": 0.0249,
+        "mean_decision_us": 236.06,
+        "mean_eliminated": 1.0,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          117.0,
+          128.0
+        ]
+      }
+    },
+    "cycles4-circler": {
+      "random": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 4,
+            "opponents": "circler",
+            "steps": 125,
+            "reward": 0.24,
+            "outcome": "death",
+            "final_time": 12.5,
+            "territory": 65.4,
+            "territory_share": 0.0335,
+            "decision_us": 4.49,
+            "survivors": 3,
+            "eliminated": 1
+          },
+          {
+            "seed": 9102,
+            "cycles": 4,
+            "opponents": "circler",
+            "steps": 116,
+            "reward": 0.15,
+            "outcome": "death",
+            "final_time": 11.6,
+            "territory": 39.6,
+            "territory_share": 0.0214,
+            "decision_us": 5.42,
+            "survivors": 3,
+            "eliminated": 1
+          },
+          {
+            "seed": 9103,
+            "cycles": 4,
+            "opponents": "circler",
+            "steps": 134,
+            "reward": 0.33,
+            "outcome": "death",
+            "final_time": 13.400001,
+            "territory": 92.4,
+            "territory_share": 0.0476,
+            "decision_us": 4.28,
+            "survivors": 3,
+            "eliminated": 1
+          }
+        ],
+        "mean_reward": 0.24,
+        "mean_steps": 125.0,
+        "mean_territory": 65.8,
+        "mean_territory_share": 0.0342,
+        "mean_decision_us": 4.73,
+        "mean_eliminated": 1.0,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          116.0,
+          134.0
+        ]
+      },
+      "planner": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 4,
+            "opponents": "circler",
+            "steps": 116,
+            "reward": 0.15,
+            "outcome": "death",
+            "final_time": 11.6,
+            "territory": 39.2,
+            "territory_share": 0.0208,
+            "decision_us": 10.64,
+            "survivors": 3,
+            "eliminated": 1
+          },
+          {
+            "seed": 9102,
+            "cycles": 4,
+            "opponents": "circler",
+            "steps": 116,
+            "reward": 0.15,
+            "outcome": "death",
+            "final_time": 11.6,
+            "territory": 40.4,
+            "territory_share": 0.0223,
+            "decision_us": 14.96,
+            "survivors": 3,
+            "eliminated": 1
+          },
+          {
+            "seed": 9103,
+            "cycles": 4,
+            "opponents": "circler",
+            "steps": 144,
+            "reward": 0.43,
+            "outcome": "death",
+            "final_time": 14.400001,
+            "territory": 117.0,
+            "territory_share": 0.0671,
+            "decision_us": 13.44,
+            "survivors": 2,
+            "eliminated": 2
+          }
+        ],
+        "mean_reward": 0.243333,
+        "mean_steps": 125.333,
+        "mean_territory": 65.5,
+        "mean_territory_share": 0.0367,
+        "mean_decision_us": 13.01,
+        "mean_eliminated": 1.33,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          116.0,
+          144.0
+        ]
+      },
+      "learned": {
+        "episodes": [
+          {
+            "seed": 9101,
+            "cycles": 4,
+            "opponents": "circler",
+            "steps": 143,
+            "reward": 0.42,
+            "outcome": "death",
+            "final_time": 14.3,
+            "territory": 123.9,
+            "territory_share": 0.0641,
+            "decision_us": 205.75,
+            "survivors": 3,
+            "eliminated": 1
+          },
+          {
+            "seed": 9102,
+            "cycles": 4,
+            "opponents": "circler",
+            "steps": 140,
+            "reward": 0.39,
+            "outcome": "death",
+            "final_time": 14.0,
+            "territory": 112.6,
+            "territory_share": 0.0554,
+            "decision_us": 276.03,
+            "survivors": 3,
+            "eliminated": 1
+          },
+          {
+            "seed": 9103,
+            "cycles": 4,
+            "opponents": "circler",
+            "steps": 119,
+            "reward": 0.18,
+            "outcome": "death",
+            "final_time": 11.900001,
+            "territory": 51.3,
+            "territory_share": 0.0283,
+            "decision_us": 258.2,
+            "survivors": 3,
+            "eliminated": 1
+          }
+        ],
+        "mean_reward": 0.33,
+        "mean_steps": 134.0,
+        "mean_territory": 95.9,
+        "mean_territory_share": 0.0493,
+        "mean_decision_us": 246.66,
+        "mean_eliminated": 1.0,
+        "win_rate": 0.0,
+        "death_rate": 1.0,
+        "truncation_rate": 0.0,
+        "win_rate_ci": [
+          0.0,
+          0.5615
+        ],
+        "mean_steps_ci": [
+          119.0,
+          143.0
+        ]
+      }
+    }
+  }
+}

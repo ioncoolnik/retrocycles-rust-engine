@@ -69,13 +69,23 @@ The run writes under `--out`:
 
 * `checkpoints/rl-model_<steps>_steps.zip` — resume points;
 * `final-model.zip` — the finished policy;
+* `best-model.zip` — the checkpoint with the best validation standing
+  (`--select-checkpoint best`, the default), copied out for the report;
 * `monitor.csv` — per-episode reward/length curve;
-* `eval/eval-report.json` — held-out seeds 9001–9005, random vs planner vs
-  learned;
+* `eval/eval-report.json` — validation seeds (`VALIDATION_SEEDS`, 8001–8010),
+  random vs planner vs learned; these are the seeds a choice may read;
 * `eval/eval-report-cycles<N>.json` — the same report at each opponent count
   above the minimum when `--cycles-max` was used;
 * `metadata.json` — seed, git commit, simulator SHA-256, hyper-parameters,
-  library and Python versions, wall time.
+  library and Python versions, wall time, and the per-checkpoint validation
+  scores the selection used.
+
+Seeds are split three ways and the split is enforced by the code, not by
+convention: training episodes come from the run's own seed stream, every choice
+(checkpoint, threshold, configuration) reads `VALIDATION_SEEDS`, and only
+`TEST_SEEDS` (9201–9220) is reported as a test result. The 9001–9005 set used in
+earlier milestones is kept as a development set for continuity and is not a test
+result.
 
 ### Training against a varying number of opponents
 

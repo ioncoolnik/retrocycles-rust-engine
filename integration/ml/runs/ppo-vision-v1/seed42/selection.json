@@ -1,0 +1,67 @@
+{
+  "mode": "validation-best",
+  "validation_seeds": [
+    8001,
+    8002,
+    8003,
+    8004,
+    8005,
+    8006,
+    8007,
+    8008,
+    8009,
+    8010
+  ],
+  "counts": [
+    3,
+    5
+  ],
+  "chosen": "rl-model_400000_steps.zip",
+  "candidates": {
+    "rl-model_50000_steps.zip": {
+      "win_rate": 0.0,
+      "mean_steps": 128.3,
+      "mean_territory": 82.5
+    },
+    "rl-model_100000_steps.zip": {
+      "win_rate": 0.0,
+      "mean_steps": 150.95,
+      "mean_territory": 164.4
+    },
+    "rl-model_150000_steps.zip": {
+      "win_rate": 0.05,
+      "mean_steps": 147.25,
+      "mean_territory": 149.2
+    },
+    "rl-model_200000_steps.zip": {
+      "win_rate": 0.0,
+      "mean_steps": 144.45,
+      "mean_territory": 143.4
+    },
+    "rl-model_250000_steps.zip": {
+      "win_rate": 0.0,
+      "mean_steps": 150.5,
+      "mean_territory": 146.7
+    },
+    "rl-model_300000_steps.zip": {
+      "win_rate": 0.0,
+      "mean_steps": 150.7,
+      "mean_territory": 147.6
+    },
+    "rl-model_350000_steps.zip": {
+      "win_rate": 0.1,
+      "mean_steps": 162.45,
+      "mean_territory": 194.2
+    },
+    "rl-model_400000_steps.zip": {
+      "win_rate": 0.15,
+      "mean_steps": 165.0,
+      "mean_territory": 208.4
+    },
+    "final-model.zip": {
+      "win_rate": 0.15,
+      "mean_steps": 165.0,
+      "mean_territory": 208.4
+    }
+  }
+}

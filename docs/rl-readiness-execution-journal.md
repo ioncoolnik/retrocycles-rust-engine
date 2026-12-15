@@ -900,3 +900,106 @@ only matches the planner. No claim is made of a general multi-opponent agent.
 test_opponents.py` → 42 passed against the rebuilt `libc01sim.so`. The Rust library
 suite is unchanged by this milestone at 484 passed / 19 pre-existing failures, the same
 failure set as the baseline worktree.
+
+## 2026-12-15 — Five-seed competitive evaluation on a held-out test split
+
+Three further PPO runs (seeds 101, 202, 303) completed 400 000 steps each from
+`train_ppo.py --cycles 2,3,4,5 --opponents competitive`, 4 512 s wall each, with
+simulator `1d1f609066f1` and tree `3faf083b`. Together with the two earlier vision
+runs (seeds 42 and 77) that makes five independent seeds trained under the same
+recipe. Every run reports `0` compile failures and a completed training loop.
+
+### Uniform checkpoint selection (validation only)
+
+The two v1 runs had been ranked by a training-style mixed-episode score over counts
+[3, 5]; seeds 101–303 used [2–5]. To make selection identical, all five runs' checkpoints
+(checkpoints/ plus final-model.zip) were re-ranked with `train_ppo.choose_best_checkpoint`
+on `VALIDATION_SEEDS` 8001–8010, planner opponents, cycles 2, 3, 4, 5, and the score
+`(duel win rate, duel survival, mixed survival)`. The test seeds were not read.
+
+| seed | kept checkpoint | validation duel win | duel survival | mixed survival | mixed territory |
+|---|---|---|---|---|---|
+| 42 | rl-model_150000_steps | 72.5 % | 131.3 | 151.4 | 175.8 |
+| 77 | rl-model_100000_steps | 60.0 % | 125.4 | 156.8 | 188.5 |
+| 101 | rl-model_300000_steps | 87.5 % | 133.6 | 160.6 | 186.5 |
+| 202 | rl-model_400000_steps | 80.0 % | 134.9 | 190.1 | 329.5 |
+| 303 | final-model | 52.5 % | 128.9 | 154.0 | 194.3 |
+
+The uniform criterion no longer keeps the 400 000-step checkpoints for seeds 42 and 77.
+Seed 303 is the weakest run (52.5 % validation duels, the only one below 60 %).
+
+### Final test report (TEST_SEEDS 9201–9220, one evaluation)
+
+Protocol fixed before the run: `run_evaluation` with opponent mode `planner`, 4 opponent
+slots, cycles 2–5, all four policies (random, planner, learned, arbitrator at margin 0.15
+with the fixed competitive scorer), Wilson intervals for win rate and a fixed-seed paired
+bootstrap for differences. Values are means over the five seeds (20 episodes per seed and
+count); latency is the per-decision mean.
+
+| cycles | policy | win | survival | territory | reward | µs |
+|---|---|---|---|---|---|---|
+| 2 | random | 45 % | 114.0 | 51 | +0.81 | 5.5 |
+| 2 | planner | 50 % | 115.0 | 73 | +0.90 | 11.9 |
+| 2 | learned | 87 % | 125.5 | 165 | +1.56 | 232.2 |
+| 2 | arbitrator | 87 % | 125.5 | 177 | +1.56 | 288.3 |
+| 3 | random | 20 % | 123.4 | 75 | +0.53 | 6.1 |
+| 3 | planner | 30 % | 114.2 | 74 | +0.59 | 12.7 |
+| 3 | learned | 65 % | 131.7 | 173 | +1.29 | 240.6 |
+| 3 | arbitrator | 65 % | 131.1 | 175 | +1.28 | 307.9 |
+| 4 | random | 25 % | 116.1 | 53 | +0.53 | 6.6 |
+| 4 | planner | 20 % | 117.8 | 89 | +0.47 | 13.2 |
+| 4 | learned | 68 % | 127.0 | 144 | +1.29 | 247.7 |
+| 4 | arbitrator | 65 % | 126.1 | 150 | +1.23 | 308.0 |
+| 5 | random | 15 % | 124.0 | 64 | +0.46 | 7.6 |
+| 5 | planner | 20 % | 125.7 | 87 | +0.55 | 14.6 |
+| 5 | learned | 47 % | 137.7 | 162 | +1.08 | 270.0 |
+| 5 | arbitrator | 47 % | 137.7 | 163 | +1.08 | 327.8 |
+
+Per-seed learned win rate:
+
+| cycles | 42 | 77 | 101 | 202 | 303 |
+|---|---|---|---|---|---|
+| 2 | 85 % | 80 % | 100 % | 100 % | 70 % |
+| 3 | 65 % | 60 % | 70 % | 70 % | 60 % |
+| 4 | 80 % | 40 % | 95 % | 65 % | 60 % |
+| 5 | 35 % | 30 % | 75 % | 60 % | 35 % |
+
+Paired learned-minus-planner win difference (95 % bootstrap CI, 20 paired seeds):
+every mean is positive. The interval excludes zero for all four counts on seeds 101 and
+202, for counts 2–3 on seeds 42, 77 and 303 and count 4 on seed 303; it includes zero at
+count 4 for seeds 42 and 77 and at count 5 for seeds 42, 77 and 303 (widest: seed 42 at
+count 5, +0.15 [-0.15, +0.45]). At five cycles the learned policy wins in every seed
+(35–75 % against the planner's 20 %) but only seeds 101 and 202 separate clearly from it.
+
+### Reproducibility
+
+Seed 42, count 5, re-evaluated a second time with the same checkpoint and protocol:
+win rate 35 % vs 35 %, and all four policies' win rate, survival, territory and reward
+match to 1e-9 (`reproducibility.identical_metrics: true` in the report).
+
+### Hybrid arbitration
+
+The arbitrator's win rate equals the learned policy at counts 2, 3 and 5 and is lower by
+3 points at count 4 (65 % vs 68 %); survival differs by at most 0.9 steps. Latency is
+55–58 µs higher per decision (232–270 µs learned vs 288–328 µs arbitrator). This is a
+measured non-improvement: the planner-first veto added cost without a competitive gain.
+
+### Verification
+
+`pytest test_native_sim.py test_arena_env.py test_rl_pipeline.py test_opponents.py`
+→ 42 passed. `cargo fmt --all -- --check` clean, `cargo build -p retrocycles-arena-bridge`
+finished. `cargo test -p retrocycles-arena-bridge --lib` → 484 passed / 19 failed, the
+same 19 names as the baseline worktree (diff empty).
+
+Artifact: `integration/ml/artifacts/five-seed-test-report.json`. Selection files:
+`runs/ppo-vision-*/seed*/selection-rerank.json`.
+
+### Limits
+
+- Selection used validation seeds only and the test set was evaluated once; the test
+  numbers above are the first and only reading on seeds 9201–9220.
+- Five cycles is the weakest regime: three of five seeds have CIs that include zero there.
+- The two v1 runs were trained before the train/validation/test split existed and log
+  internal evaluations on the earlier development seeds 9001–9005; they were re-selected
+  and evaluated under the same protocol as the other three.
+- No Windows runtime acceptance has occurred; this milestone is Linux-only.

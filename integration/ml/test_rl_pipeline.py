@@ -153,9 +153,10 @@ def test_ppo_model_learns_from_native_episodes_end_to_end(tmp_path):
     report = json.loads((out_dir / "eval" / "eval-report.json").read_text())
     assert set(report["policies"]) == {"random", "planner", "learned"}
     learned = report["policies"]["learned"]
-    assert len(learned["episodes"]) == len(ev.DEFAULT_EVAL_SEEDS)
-    # The harness evaluates the freshly trained model on held-out seeds.
-    assert metadata["eval_seeds"] == list(ev.DEFAULT_EVAL_SEEDS)
+    assert len(learned["episodes"]) == len(ev.VALIDATION_SEEDS)
+    # The harness chooses checkpoints on validation seeds; the test set is never read.
+    assert metadata["eval_seeds"] == list(ev.VALIDATION_SEEDS)
+    assert metadata["checkpoint_selection"]["mode"] == "validation-best"
 
 
 def test_variadic_training_env_samples_opponent_counts():

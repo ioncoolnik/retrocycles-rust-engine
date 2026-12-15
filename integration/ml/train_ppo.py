@@ -37,6 +37,7 @@ import argparse
 import hashlib
 import json
 import platform
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -49,6 +50,7 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.utils import set_random_seed
 
 import arena_env
+import evaluate_policies
 from arena_native import NativeBackend, NativeSim, SimConfig
 
 
@@ -152,7 +154,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out", type=Path, default=Path("runs/ppo-arena"), help="run directory")
     parser.add_argument("--checkpoint-freq", type=int, default=50_000)
     parser.add_argument("--eval-seeds", type=int, nargs="*", default=None,
-                        help="held-out seeds; default is evaluate_policies.DEFAULT_EVAL_SEEDS")
+                        help="validation seeds used to choose between seeds; default is "
+                             "evaluate_policies.VALIDATION_SEEDS, which no test report uses")
+    parser.add_argument("--select-checkpoint", choices=("best", "final"), default="best",
+                        help="keep the checkpoint with the best validation standing "
+                             "(default) or always the last one")
     parser.add_argument("--no-heldout", action="store_true",
                         help="evaluate only the trained cycle counts, not the unseen configs")
     parser.add_argument("--n-steps", type=int, default=2048, help="PPO rollout length")
@@ -173,8 +179,6 @@ def _opponents_value(name: str) -> str | None:
 
 def train_one(args: argparse.Namespace, seed: int, out: Path) -> dict:
     """One independent training run plus its held-out evaluation."""
-    import evaluate_policies
-
     out.mkdir(parents=True, exist_ok=True)
     (out / "checkpoints").mkdir(exist_ok=True)
     (out / "eval").mkdir(exist_ok=True)
@@ -217,8 +221,25 @@ def train_one(args: argparse.Namespace, seed: int, out: Path) -> dict:
     model.save(final_path)
 
     # Held-out evaluation on fresh simulator seeds.
-    eval_seeds = tuple(args.eval_seeds) if args.eval_seeds else evaluate_policies.DEFAULT_EVAL_SEEDS
+    eval_seeds = tuple(args.eval_seeds) if args.eval_seeds else evaluate_policies.VALIDATION_SEEDS
     eval_cycles = list(range(args.cycles, (args.cycles_max or args.cycles) + 1))
+
+    selection = None
+    chosen_path = final_path
+    if args.select_checkpoint == "best":
+        chosen_path, selection = choose_best_checkpoint(
+            out=out,
+            final_path=final_path,
+            seed=seed,
+            opponents=opponents,
+            eval_seeds=eval_seeds,
+            eval_cycles=eval_cycles,
+            opponent_slots=args.opponent_slots,
+            args=args,
+        )
+        print(f"checkpoint selection kept {selection['chosen']} "
+              f"(validation duel win rate {selection['candidates'][selection['chosen']]['duel_win_rate']:.0%})")
+        model = PPO.load(chosen_path)
     reports = {}
     report_paths = {}
     for cycles in eval_cycles:
@@ -270,7 +291,10 @@ def train_one(args: argparse.Namespace, seed: int, out: Path) -> dict:
             "sha256": file_digest(sim_lib),
         },
         "git_commit": git_commit(),
+        "validation_seeds": list(eval_seeds),
         "eval_seeds": list(eval_seeds),
+        "model": str(chosen_path.name),
+        "checkpoint_selection": selection,
         "eval_reports": report_paths,
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
         "wall_seconds": round(time.time() - started, 1),
@@ -294,11 +318,12 @@ def train_one(args: argparse.Namespace, seed: int, out: Path) -> dict:
 
 
 def competitive_score(run: dict) -> tuple[float, float, float]:
-    """Held-out competitive standing, highest first.
+    """Validation competitive standing, highest first.
 
     Win rate is averaged over every configuration the run was evaluated on —
     including the unseen ones — then mean survival and territory break ties.
-    Training reward is deliberately not part of it.
+    Training reward is deliberately not part of it, and the seeds it reads are
+    ``VALIDATION_SEEDS``: a test-set number must never influence a choice.
     """
     blocks = [run["reports"][str(cycles)]["policies"]["learned"] for cycles in run["reports"]]
     heldout = [
@@ -313,6 +338,93 @@ def competitive_score(run: dict) -> tuple[float, float, float]:
         float(np.mean([stats["mean_steps"] for stats in every])),
         float(np.mean([stats["mean_territory"] for stats in every])),
     )
+
+
+def choose_best_checkpoint(
+    *,
+    out: Path,
+    final_path: Path,
+    seed: int,
+    opponents: str,
+    eval_seeds: tuple[int, ...],
+    eval_cycles: list[int],
+    opponent_slots: int,
+    args: argparse.Namespace,
+) -> tuple[Path, dict]:
+    """Keep the checkpoint with the best validation standing, not the last one.
+
+    Ranked by its planner-duel win rate on validation seeds — the competitive
+    metric — with survival in the training distribution as tie-breaker. The
+    learning curve in this arena is not monotone: on validation seeds seed 42
+    wins 80 % of its duels at 150k steps and 60 % at 400k, and seed 77 oscillates
+    between 30 % and 60 % with no plateau. Saving only the final weights throws
+    away the best policy a run produced, which is why one seeded run looked far
+    stronger than the other. Only validation seeds are read here; the test set is
+    never touched.
+    """
+    candidates = sorted(
+        (out / "checkpoints").glob("rl-model_*_steps.zip"),
+        key=lambda path: int(path.name.split("_")[-2]),
+    )
+    if final_path.exists():
+        candidates.append(final_path)
+    if not candidates:
+        return final_path, {"mode": "final-only", "candidates": {}}
+
+    records: dict[str, dict] = {}
+    best_score: tuple[float, float, float] | None = None
+    best_path = final_path
+    for path in candidates:
+        model = PPO.load(path)
+        # The competitive metric is the planner duel: in a mixed episode every
+        # seat dies, so win rate there is 0 for every checkpoint and cannot
+        # rank them. Survival in the training distribution is the tie-breaker.
+        duel = {
+            str(cycles): evaluate_policies.run_evaluation(
+                model=model,
+                seeds=eval_seeds,
+                cycles=cycles,
+                opponents="planner",
+                heldout_configs=(),
+                opponent_slots=opponent_slots,
+            )
+            for cycles in eval_cycles
+        }
+        mixed = {
+            str(cycles): evaluate_policies.run_evaluation(
+                model=model,
+                seeds=eval_seeds,
+                cycles=cycles,
+                opponents=opponents,
+                heldout_configs=(),
+                opponent_slots=opponent_slots,
+            )
+            for cycles in eval_cycles
+        }
+        score = competitive_score({"reports": duel})
+        survival = competitive_score({"reports": mixed})
+        records[path.name] = {
+            "duel_win_rate": round(score[0], 4),
+            "duel_mean_steps": round(score[1], 3),
+            "mixed_mean_steps": round(survival[1], 3),
+            "mixed_mean_territory": round(survival[2], 1),
+        }
+        print(f"  validate {path.name}: duel win {score[0]:5.0%}  duel surv {score[1]:6.1f}  "
+              f"mixed surv {survival[1]:6.1f}")
+        if best_score is None or score > best_score:
+            best_score, best_path = score, path
+
+    kept = out / "best-model.zip"
+    shutil.copyfile(best_path, kept)
+    print(f"  selection is validation-only ({len(eval_seeds)} seeds, counts {eval_cycles})")
+    return kept, {
+        "mode": "validation-best",
+        "metric": "planner-duel win rate, then duel survival",
+        "validation_seeds": list(eval_seeds),
+        "counts": eval_cycles,
+        "chosen": best_path.name,
+        "candidates": records,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

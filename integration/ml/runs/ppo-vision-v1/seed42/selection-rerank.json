@@ -1,0 +1,79 @@
+{
+  "mode": "validation-best",
+  "metric": "planner-duel win rate, then duel survival",
+  "validation_seeds": [
+    8001,
+    8002,
+    8003,
+    8004,
+    8005,
+    8006,
+    8007,
+    8008,
+    8009,
+    8010
+  ],
+  "counts": [
+    2,
+    3,
+    4,
+    5
+  ],
+  "chosen": "rl-model_150000_steps.zip",
+  "candidates": {
+    "rl-model_50000_steps.zip": {
+      "duel_win_rate": 0.075,
+      "duel_mean_steps": 117.15,
+      "mixed_mean_steps": 124.625,
+      "mixed_mean_territory": 76.0
+    },
+    "rl-model_100000_steps.zip": {
+      "duel_win_rate": 0.4,
+      "duel_mean_steps": 127.65,
+      "mixed_mean_steps": 146.95,
+      "mixed_mean_territory": 167.2
+    },
+    "rl-model_150000_steps.zip": {
+      "duel_win_rate": 0.725,
+      "duel_mean_steps": 131.25,
+      "mixed_mean_steps": 151.4,
+      "mixed_mean_territory": 175.8
+    },
+    "rl-model_200000_steps.zip": {
+      "duel_win_rate": 0.675,
+      "duel_mean_steps": 133.75,
+      "mixed_mean_steps": 147.325,
+      "mixed_mean_territory": 172.2
+    },
+    "rl-model_250000_steps.zip": {
+      "duel_win_rate": 0.65,
+      "duel_mean_steps": 128.925,
+      "mixed_mean_steps": 148.85,
+      "mixed_mean_territory": 168.9
+    },
+    "rl-model_300000_steps.zip": {
+      "duel_win_rate": 0.675,
+      "duel_mean_steps": 128.75,
+      "mixed_mean_steps": 150.85,
+      "mixed_mean_territory": 148.9
+    },
+    "rl-model_350000_steps.zip": {
+      "duel_win_rate": 0.675,
+      "duel_mean_steps": 129.2,
+      "mixed_mean_steps": 156.65,
+      "mixed_mean_territory": 197.7
+    },
+    "rl-model_400000_steps.zip": {
+      "duel_win_rate": 0.725,
+      "duel_mean_steps": 131.0,
+      "mixed_mean_steps": 164.175,
+      "mixed_mean_territory": 213.4
+    },
+    "final-model.zip": {
+      "duel_win_rate": 0.675,
+      "duel_mean_steps": 127.875,
+      "mixed_mean_steps": 164.95,
+      "mixed_mean_territory": 215.7
+    }
+  }
+}

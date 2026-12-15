@@ -144,6 +144,9 @@ def test_hybrid_defers_to_the_planner_when_no_action_is_risky():
         def risk(self, encoded, actions=(0, 1, 2)):
             return np.array([0.0, 0.0, 0.0])
 
+        def risk_one(self, encoded, action):
+            return 0.0
+
     hybrid = hybrid_policy.HybridPolicy(FlatScorer(), margin=0.05, floor=0.2)
     sim = NativeSim(SimConfig(cycle_count=2), seed=9001)
     try:

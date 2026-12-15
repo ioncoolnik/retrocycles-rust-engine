@@ -1,0 +1,147 @@
+{
+  "algorithm": "PPO",
+  "policy": "MlpPolicy",
+  "net_arch": [
+    64,
+    64
+  ],
+  "total_steps": 400000,
+  "seed": 202,
+  "cycles": 2,
+  "cycles_max": 5,
+  "opponent_slots": 4,
+  "cycles_sampling": "uniform[2,5] per episode",
+  "opponents": "competitive",
+  "opponent_styles": [
+    "avoider",
+    "circler",
+    "avoider",
+    "random",
+    "avoider",
+    "circler"
+  ],
+  "reward": {
+    "survival": 0.01,
+    "survival_cap_steps": 400,
+    "death": -1.0,
+    "win": 0.5
+  },
+  "hyperparameters": {
+    "n_steps": 2048,
+    "batch_size": 256,
+    "learning_rate": 0.0003,
+    "frame_stack": 1
+  },
+  "resumed_from": null,
+  "simulator": {
+    "library": "/tmp/rc05/build/headless/libc01sim.so",
+    "sha256": "1d1f609066f1f4d86a08c1f214f6303179c26c3d352b588451003cbb2bb48db9"
+  },
+  "git_commit": "3faf083bc206551934ac086b89f6c9d724d7af94",
+  "validation_seeds": [
+    8001,
+    8002,
+    8003,
+    8004,
+    8005,
+    8006,
+    8007,
+    8008,
+    8009,
+    8010
+  ],
+  "eval_seeds": [
+    8001,
+    8002,
+    8003,
+    8004,
+    8005,
+    8006,
+    8007,
+    8008,
+    8009,
+    8010
+  ],
+  "model": "best-model.zip",
+  "checkpoint_selection": {
+    "mode": "validation-best",
+    "validation_seeds": [
+      8001,
+      8002,
+      8003,
+      8004,
+      8005,
+      8006,
+      8007,
+      8008,
+      8009,
+      8010
+    ],
+    "counts": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "chosen": "final-model.zip",
+    "candidates": {
+      "rl-model_50000_steps.zip": {
+        "win_rate": 0.05,
+        "mean_steps": 147.875,
+        "mean_territory": 142.1
+      },
+      "rl-model_100000_steps.zip": {
+        "win_rate": 0.075,
+        "mean_steps": 139.6,
+        "mean_territory": 145.9
+      },
+      "rl-model_150000_steps.zip": {
+        "win_rate": 0.05,
+        "mean_steps": 150.3,
+        "mean_territory": 198.9
+      },
+      "rl-model_200000_steps.zip": {
+        "win_rate": 0.1,
+        "mean_steps": 162.175,
+        "mean_territory": 226.6
+      },
+      "rl-model_250000_steps.zip": {
+        "win_rate": 0.15,
+        "mean_steps": 164.975,
+        "mean_territory": 222.3
+      },
+      "rl-model_300000_steps.zip": {
+        "win_rate": 0.2,
+        "mean_steps": 172.8,
+        "mean_territory": 250.1
+      },
+      "rl-model_350000_steps.zip": {
+        "win_rate": 0.2,
+        "mean_steps": 178.775,
+        "mean_territory": 269.2
+      },
+      "rl-model_400000_steps.zip": {
+        "win_rate": 0.3,
+        "mean_steps": 190.05,
+        "mean_territory": 329.5
+      },
+      "final-model.zip": {
+        "win_rate": 0.3,
+        "mean_steps": 194.425,
+        "mean_territory": 332.4
+      }
+    }
+  },
+  "eval_reports": {
+    "2": "eval/eval-report.json",
+    "3": "eval/eval-report-cycles3.json",
+    "4": "eval/eval-report-cycles4.json",
+    "5": "eval/eval-report-cycles5.json"
+  },
+  "started_utc": "2026-12-15T09:41:52Z",
+  "wall_seconds": 4488.9,
+  "python": "3.11.2",
+  "numpy": "1.26.4",
+  "torch": "2.5.1+cu124",
+  "stable_baselines3": "2.4.0"
+}

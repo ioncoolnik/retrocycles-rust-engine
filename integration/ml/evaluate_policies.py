@@ -43,6 +43,14 @@ from planner_policy import C01PlannerPolicy
 TURN_TO_ACTION = {turn: index for index, turn in enumerate(arena_env.ACTION_TO_TURN)}
 assert TURN_TO_ACTION == {0: 0, -1: 1, 1: 2}
 
+#: Test seeds: no training run and no selection step reads them. Only numbers
+#: measured here are reported as results.
+TEST_SEEDS: tuple[int, ...] = tuple(range(9201, 9221))
+#: Validation seeds: the only seeds a checkpoint choice or a threshold sweep may
+#: look at. Disjoint from both the training stream and :data:`TEST_SEEDS`.
+VALIDATION_SEEDS: tuple[int, ...] = tuple(range(8001, 8011))
+#: Development seeds used while tuning the 2026-12-15 milestone. Reports still
+#: carry them for continuity, but a number from this set is not a test result.
 DEFAULT_EVAL_SEEDS: tuple[int, ...] = (9001, 9002, 9003, 9004, 9005)
 DEFAULT_MAX_DECISION_STEPS = 3_000  # arena_env.EnvConfig.max_decision_steps
 DEFAULT_OPPONENTS = "mixed"
@@ -172,11 +180,67 @@ def _average(episodes: list[dict], key: str) -> float:
     return float(np.mean([episode[key] for episode in episodes]))
 
 
+def wilson_interval(successes: int, trials: int, z: float = 1.959963984540054) -> list[float]:
+    """95 % Wilson score interval for a proportion.
+
+    Wilson rather than the normal approximation because a win rate of 0/20 is a
+    real outcome in this arena and the textbook interval collapses to a point
+    there, which would read as "certainly zero".
+    """
+    if trials <= 0:
+        return [float("nan"), float("nan")]
+    p = successes / trials
+    denominator = 1.0 + z * z / trials
+    centre = (p + z * z / (2.0 * trials)) / denominator
+    spread = z * np.sqrt(p * (1.0 - p) / trials + z * z / (4.0 * trials * trials)) / denominator
+    return [round(max(0.0, centre - spread), 4), round(min(1.0, centre + spread), 4)]
+
+
+def bootstrap_mean_interval(
+    values: list[float], draws: int = 4000, seed: int = 20261215
+) -> list[float]:
+    """95 % percentile bootstrap interval for a mean.
+
+    Fixed generator seed so a report reproduces exactly; resampling the observed
+    episodes makes no assumption about their distribution, which matters for
+    survival steps, where a few long truncated episodes skew the mean.
+    """
+    if not values:
+        return [float("nan"), float("nan")]
+    sample = np.asarray(values, dtype=np.float64)
+    rng = np.random.default_rng(seed)
+    means = rng.choice(sample, size=(draws, sample.size), replace=True).mean(axis=1)
+    return [round(float(np.percentile(means, 2.5)), 3), round(float(np.percentile(means, 97.5)), 3)]
+
+
+def paired_interval(
+    a: list[float], b: list[float], draws: int = 4000, seed: int = 20261215
+) -> dict:
+    """Mean paired difference ``a - b`` with a 95 % percentile bootstrap interval.
+
+    Paired because every policy meets the same opponents on the same seed, so the
+    seed-to-seed variation that dominates these episodes cancels in the
+    difference. An interval that straddles zero means the two policies are not
+    distinguishable on this data, whatever their mean difference says.
+    """
+    if len(a) != len(b) or not a:
+        raise ValueError("paired_interval needs two equal-length, non-empty samples")
+    deltas = np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64)
+    rng = np.random.default_rng(seed)
+    means = rng.choice(deltas, size=(draws, deltas.size), replace=True).mean(axis=1)
+    return {
+        "mean": round(float(deltas.mean()), 3),
+        "ci": [round(float(np.percentile(means, 2.5)), 3), round(float(np.percentile(means, 97.5)), 3)],
+        "seeds": int(deltas.size),
+    }
+
+
 def aggregate(episodes: list[dict]) -> dict:
     """Per-policy numbers: every metric kept apart, none folded into reward."""
     counts = {"win": 0, "death": 0, "truncated": 0}
     for episode in episodes:
         counts[episode["outcome"]] += 1
+    steps = [episode["steps"] for episode in episodes]
     return {
         "episodes": episodes,
         "mean_reward": round(_average(episodes, "reward"), 6),
@@ -188,6 +252,8 @@ def aggregate(episodes: list[dict]) -> dict:
         "win_rate": counts["win"] / len(episodes),
         "death_rate": counts["death"] / len(episodes),
         "truncation_rate": counts["truncated"] / len(episodes),
+        "win_rate_ci": wilson_interval(counts["win"], len(episodes)),
+        "mean_steps_ci": bootstrap_mean_interval(steps),
     }
 
 
@@ -282,8 +348,11 @@ def run_duels(
 
 def summarise(results: dict) -> str:
     def row(name: str, stats: dict) -> str:
+        low, high = stats.get("win_rate_ci", [float("nan"), float("nan")])
+        steps_low, steps_high = stats.get("mean_steps_ci", [float("nan"), float("nan")])
         return (
-            f"{name:>8}: win {stats['win_rate']:4.0%}  surv {stats['mean_steps']:7.1f} steps  "
+            f"{name:>8}: win {stats['win_rate']:4.0%} [{low:4.0%}-{high:4.0%}]  "
+            f"surv {stats['mean_steps']:7.1f} [{steps_low:6.1f}-{steps_high:6.1f}] steps  "
             f"terr {stats['mean_territory']:6.0f} ({stats['mean_territory_share']:4.1%})  "
             f"reward {stats['mean_reward']:+7.2f}  killed {stats['mean_eliminated']:.1f}  "
             f"death {stats['death_rate']:4.0%}  trunc {stats['truncation_rate']:4.0%}  "
@@ -316,6 +385,9 @@ def main() -> int:
                         help="head-to-head against planner-driven opponents instead of a "
                              "shared-episode comparison")
     parser.add_argument("--out", type=Path, default=None, help="write the JSON report here")
+    parser.add_argument("--arbitrate", type=Path, default=None,
+                        help="risk-scorer .pt to arbitrate the learned policy and the planner "
+                             "with; adds an 'arbitrator' policy to the report")
     args = parser.parse_args()
 
     model = None
@@ -323,6 +395,14 @@ def main() -> int:
         from stable_baselines3 import PPO
 
         model = PPO.load(args.model)
+    policies = None
+    pin = []
+    if args.arbitrate is not None and model is not None:
+        from hybrid_policy import ArbitratingHybrid, RiskScorer
+
+        arbitrator = ArbitratingHybrid(_learned(model), RiskScorer.load(args.arbitrate))
+        policies = {"arbitrator": arbitrator.act}
+        pin.append(arbitrator)
     opponents = None if args.opponents in ("passive", "none", "straight") else args.opponents
     if args.duel:
         from evaluate_policies import run_duels
@@ -338,7 +418,14 @@ def main() -> int:
             opponents=opponents,
             heldout_configs=() if args.no_heldout else None,
             opponent_slots=args.opponent_slots,
+            policies=policies,
         )
+        for arbitrator in pin:
+            results.setdefault("arbitration", {}).update(
+                {"replacements": arbitrator.replacements, "decisions": arbitrator.decisions}
+            )
+            arbitrator.replacements = 0
+            arbitrator.decisions = 0
     report = json.dumps(results, indent=2)
     if args.out is not None:
         args.out.write_text(report)

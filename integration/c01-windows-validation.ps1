@@ -2,8 +2,9 @@
 <#
 .SYNOPSIS
     End-to-end C01 Windows-native validation: tool check, fresh extraction,
-    eight-patch chain plus native integration verification (nine patches),
-    Rust + C++ tests, native build with provenance, positive and
+    nine-patch chain plus native integration verification (ten patches),
+    Rust lib and capture test binaries, the capture verifier CLI, C++ window
+    and learned-seat seam tests, native build with provenance, positive and
     negative control captures with strict gate checks, and full artifact
     preservation.
 
@@ -150,12 +151,23 @@ try {
     Expand-Archive -LiteralPath $archive -DestinationPath $tree
     Record-Step 'extract' 'PASS' $tree
 
-    # --------------------------------- step 3: eight-patch chain (repo tree)
+    # --------------------------------- step 3: nine-patch chain (repo tree)
+    # The first eight patches are the documented transfer set; the ninth
+    # (c01-learned-seat-seam) wires the learned seat into the client steering
+    # seam and ships in this repository at integration/patches, so it resolves
+    # from there when $PatchRoot does not carry it.
     $patchOrder = 'provenance-executable-machine','provenance-header-tests','c01-steering-module',
                   'c01-steering-abi','c01-measurement-window','c01-docs','phase7-headless-and-ml',
-                  'c01-audit-corrections'
+                  'c01-audit-corrections','c01-learned-seat-seam'
     foreach ($p in $patchOrder) {
         $patch = Join-Path $PatchRoot "$p.patch"
+        if (!(Test-Path $patch)) {
+            $shipped = Join-Path $tree "integration/patches/$p.patch"
+            if (Test-Path $shipped) {
+                $patch = $shipped
+                Record-Step "patch:$p" 'PASS' "using the copy shipped in the repository at integration/patches"
+            }
+        }
         if (!(Test-Path $patch)) { Record-Step "patch:$p" 'FAIL' "missing $patch" }
         $hash = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant()
         Add-Content -Encoding UTF8 (Join-Path $logDir 'patch-hashes.txt') "$hash  $p.patch"
@@ -167,17 +179,20 @@ try {
         Record-Step "patch:$p" 'PASS' "applied, sha256=$hash"
     }
 
-    # Nine build-critical file hashes (handoff section 1 gate).
+    # Twelve build-critical file hashes (handoff section 1 gate).
     $fileHashes = [ordered]@{
-        'integration/bridge/src/observation.cpp'                  = 'b7b5dc71dd16b9741227c32670319e26795c28749b57bae15a55256dd8d5a237'
+        'integration/bridge/src/observation.cpp'                  = '3add0fae868f9dc4aa56b592f24b4ead32c1eef4598d9cbd965abfe834f063df'
         'integration/include/arena_observation.h'                 = '84b7a06ec42d199a857a1f8ff38caea5765536e53d7d471e3b561af7f3b72a45'
         'integration/include/c01_measurement_window.hpp'          = 'bdcf061c672355cdff0c30723e5e3209829facb8b8fceb17a3fef707a2942ebc'
         'integration/include/arena_engine_bridge.h'               = 'c235ff6eb9e72dc2e2bac9bda1c102a0075dd2363db912edf69dd685a70179ef'
         'integration/include/arena_abi_assertions.hpp'            = '3803c09c403729da8a53ee6cf6121c6732a8ebfd04e9f64ff1ddfae2529c822a'
+        'integration/include/c01_learned_seat.h'                  = 'ec5e6da1ee7824e432f9bdc4cfa90799b716230c19a16f1d60dc1318627af438'
         'integration/bridge/src/c01_steering.rs'                  = '1dbe4a444c8a9b2a4ce5d328a92a809824ac3fffeaf0b3bf89660dd7c91e3809'
         'integration/bridge/src/lib.rs'                           = 'dc66f292714d494f22a743bb657759487164a67dccf25e5dbe40e574d89fbd62'
         'integration/bridge/src/route_provenance.rs'              = '8e547d59fd2625cad2dca1264ce4f9578466dd535ca88ae129d2e9b57ac3a8ae'
         'integration/bridge/cpp_tests/c01_measurement_window_test.cpp' = '7d6f17b864435a2ed79f9aaab253300e6ac4105b5a8a05eca8b1c902d1b7d43e'
+        'integration/bridge/cpp_tests/c01_learned_seat_test.cpp'  = '4d9924c7890dd466b160d03a65077f3941a18eb51bf399276305533a4d425b47'
+        'integration/bridge/cpp_tests/c01_learned_seat_link_test.cpp' = '27531ca94d7e19d555f5871b720abfe6d8d8734b387975114203248b5753ef89'
     }
     $hashFile = Join-Path $logDir 'source-file-hashes.txt'
     foreach ($rel in $fileHashes.Keys) {
@@ -209,7 +224,7 @@ try {
         Add-Content -Encoding UTF8 $hashFile "$h  $rel"
         if ($h -ne $fileHashes[$rel]) { Record-Step "file:$rel" 'FAIL' "hash mismatch: $h" }
     }
-    Record-Step 'source-hashes' 'PASS' "9/9 build-critical files match the handoff table"
+    Record-Step 'source-hashes' 'PASS' "$($fileHashes.Count)/$($fileHashes.Count) build-critical files match the handoff table"
 
     # ---------------------------------------------------- step 4: Rust tests + build
     Push-Location $tree
@@ -272,6 +287,61 @@ try {
             Select-Object -First 1
         Record-Step 'learned-seat-test' 'PASS' "$seatLine; $costLine"
 
+        # Capture pipeline test binaries. --lib does not run these, so before this
+        # step the launcher handoff (child process, receipt, exit codes) and the
+        # attestation verifier (message MACs, lifecycle, artifact accounting,
+        # tamper rejection) were never exercised by the script. Both are
+        # feature-gated: without c01-capture-launcher / c01-capture-verify the
+        # manifest has no such test target and cargo exits non-zero. They are
+        # cfg(windows)-heavy, which is why the Windows run is where they count.
+        cargo test -p retrocycles-arena-bridge --features c01-capture-launcher `
+            --test capture_launcher -- --nocapture 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'capture-launcher-test.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'capture-launcher-test' 'FAIL' "exit $LASTEXITCODE" }
+        $launcherResult = Select-String -Path (Join-Path $logDir 'capture-launcher-test.txt') `
+            -Pattern 'test result: (ok|FAILED)\. (\d+) passed; (\d+) failed' | Select-Object -First 1
+        if (!$launcherResult) { Record-Step 'capture-launcher-test' 'FAIL' 'no parsable summary line' }
+        if ($launcherResult.Matches[0].Groups[1].Value -ne 'ok') {
+            Record-Step 'capture-launcher-test' 'FAIL' $launcherResult.Line
+        }
+        Record-Step 'capture-launcher-test' 'PASS' $launcherResult.Line
+
+        cargo test -p retrocycles-arena-bridge --features c01-capture-verify `
+            --test capture_attestation 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'capture-attestation-test.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'capture-attestation-test' 'FAIL' "exit $LASTEXITCODE" }
+        $attestationResult = Select-String -Path (Join-Path $logDir 'capture-attestation-test.txt') `
+            -Pattern 'test result: (ok|FAILED)\. (\d+) passed; (\d+) failed' | Select-Object -First 1
+        if (!$attestationResult) { Record-Step 'capture-attestation-test' 'FAIL' 'no parsable summary line' }
+        if ($attestationResult.Matches[0].Groups[1].Value -ne 'ok') {
+            Record-Step 'capture-attestation-test' 'FAIL' $attestationResult.Line
+        }
+        Record-Step 'capture-attestation-test' 'PASS' $attestationResult.Line
+
+        # Capture verifier CLI, the tool an operator runs on a capture directory.
+        # The bin is feature-gated: without --features c01-capture-verify the
+        # build fails (exit 101) instead of producing the binary.
+        cargo build --manifest-path integration/bridge/Cargo.toml --release `
+            --target i686-pc-windows-gnu --locked --features c01-capture-verify `
+            --bin c01-capture-verify 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'capture-verify-build.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'capture-verify' 'FAIL' "build exit $LASTEXITCODE" }
+        $verifyExe = Join-Path $tree 'target/i686-pc-windows-gnu/release/c01-capture-verify.exe'
+        if (!(Test-Path $verifyExe)) { Record-Step 'capture-verify' 'FAIL' "missing $verifyExe" }
+        # Contract: --help exits 0; an empty capture directory is INCOMPLETE (3),
+        # not VERIFIED. Both are negative controls for the verdict path.
+        & $verifyExe --help 2>&1 | Out-File -Encoding UTF8 (Join-Path $logDir 'capture-verify-help.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'capture-verify' 'FAIL' "--help exit $LASTEXITCODE" }
+        $emptyDir = Join-Path $WorkRoot 'empty-capture'
+        New-Item -ItemType Directory -Force $emptyDir | Out-Null
+        & $verifyExe --capture $emptyDir 2>&1 | Tee-Object -FilePath (Join-Path $logDir 'capture-verify-empty.txt') | Out-Null
+        $emptyExit = $LASTEXITCODE
+        if ($emptyExit -ne 3) { Record-Step 'capture-verify' 'FAIL' "empty capture dir exit $emptyExit, expected 3 (INCOMPLETE)" }
+        $emptyVerdict = (Select-String -Path (Join-Path $logDir 'capture-verify-empty.txt') -Pattern '^verdict:').Line |
+            Select-Object -First 1
+        if ($emptyVerdict -notmatch 'INCOMPLETE') { Record-Step 'capture-verify' 'FAIL' "empty capture dir verdict: $emptyVerdict" }
+        Record-Step 'capture-verify' 'PASS' ("help exit 0; empty capture dir exit 3, " + $emptyVerdict.Trim())
+
         # Python seat suite (lock-step identity against SB3, live mode switching on
         # real episodes) needs the headless simulator library and the ML venv.
         if ($env:C01_SIM_LIB -and (Test-Path $env:C01_SIM_LIB) -and (Get-Command python -ErrorAction SilentlyContinue)) {
@@ -305,6 +375,43 @@ try {
             Record-Step 'cpp-window-test' 'FAIL' (($out -join ' ').Trim())
         }
         Record-Step 'cpp-window-test' 'PASS' ($out -join ' ').Trim()
+
+        # C++ side of the learned seat seam: mode selection, open/decide/close
+        # lifecycle, fallback accounting and the disabled policy, against a fake
+        # seat ABI. Then the same seam linked against the real staticlib, which
+        # proves the C++ and Rust sides agree on symbols, config version/size and
+        # status codes, and that a bad observation falls back to the planner.
+        & (Join-Path $Mingw 'g++.exe') -std=c++11 -Wall -Wextra -Werror `
+            -I integration/include `
+            integration/bridge/cpp_tests/c01_learned_seat_test.cpp `
+            -o (Join-Path $logDir 'cpp-seat-test.exe') 2>&1 |
+            Tee-Object -FilePath (Join-Path $logDir 'cpp-seat-compile.txt')
+        if ($LASTEXITCODE -ne 0) { Record-Step 'cpp-seat-test' 'FAIL' "compile exit $LASTEXITCODE" }
+        $seatOut = & (Join-Path $logDir 'cpp-seat-test.exe') 2>&1
+        $seatOut | Set-Content -Encoding UTF8 (Join-Path $logDir 'cpp-seat-run.txt')
+        if ($LASTEXITCODE -ne 0 -or ($seatOut -join ' ') -notmatch 'c01 learned seat tests passed') {
+            Record-Step 'cpp-seat-test' 'FAIL' (($seatOut -join ' ').Trim())
+        }
+        Record-Step 'cpp-seat-test' 'PASS' ($seatOut -join ' ').Trim()
+
+        $seatFixture = Join-Path $tree 'integration/bridge/src/learned_policy_fixtures/policy-seed101-rcw1.bin'
+        if (!(Test-Path $staticlib) -or !(Test-Path $seatFixture)) {
+            Record-Step 'cpp-seat-link-test' 'NOT TESTED' 'staticlib or RCW1 fixture absent; the fake-ABI test above is the covered part'
+        } else {
+            & (Join-Path $Mingw 'g++.exe') -std=c++11 -Wall -Wextra -Werror `
+                -I integration/include `
+                integration/bridge/cpp_tests/c01_learned_seat_link_test.cpp `
+                $staticlib -lws2_32 -luserenv -lbcrypt -ladvapi32 -lntdll `
+                -o (Join-Path $logDir 'cpp-seat-link-test.exe') 2>&1 |
+                Tee-Object -FilePath (Join-Path $logDir 'cpp-seat-link-compile.txt')
+            if ($LASTEXITCODE -ne 0) { Record-Step 'cpp-seat-link-test' 'FAIL' "compile exit $LASTEXITCODE" }
+            $linkOut = & (Join-Path $logDir 'cpp-seat-link-test.exe') $seatFixture 2>&1
+            $linkOut | Set-Content -Encoding UTF8 (Join-Path $logDir 'cpp-seat-link-run.txt')
+            if ($LASTEXITCODE -ne 0 -or ($linkOut -join ' ') -notmatch 'c01 learned seat link test passed') {
+                Record-Step 'cpp-seat-link-test' 'FAIL' (($linkOut -join ' ').Trim())
+            }
+            Record-Step 'cpp-seat-link-test' 'PASS' (($linkOut -join '; ').Trim())
+        }
     } finally { Pop-Location }
 
     # ---------------------------------------------------- step 6: native client build with provenance

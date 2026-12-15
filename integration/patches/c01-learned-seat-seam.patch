@@ -1,0 +1,1074 @@
+diff --git a/integration/bridge/cpp_tests/c01_learned_seat_link_test.cpp b/integration/bridge/cpp_tests/c01_learned_seat_link_test.cpp
+new file mode 100644
+index 0000000..04096c0
+--- /dev/null
++++ b/integration/bridge/cpp_tests/c01_learned_seat_link_test.cpp
+@@ -0,0 +1,140 @@
++// Link test for the C01 learned steering seat seam against the real bridge
++// library. Unlike c01_learned_seat_test.cpp (fake ABI, client contract), this
++// binary links libretrocycles_arena_bridge and proves the seam and the Rust seat
++// agree on symbols, config version/size, status codes, modes and the
++// observation contract: a malformed or non-finite observation must come back as
++// a planner decision so the client keeps the deterministic path.
++//
++// Build (after `cargo build -p retrocycles-arena-bridge --release`):
++//   g++ -std=c++11 -I ../include cpp_tests/c01_learned_seat_link_test.cpp
++//       -L ../../target/release -lretrocycles_arena_bridge
++//       -Wl,-rpath,../../target/release -o c01_learned_seat_link_test
++// Run from integration/bridge with the RCW1 fixture path as argv[1]
++// (default ../src/learned_policy_fixtures, relative to the build tree).
++#include "arena_observation.h"
++#include "c01_learned_seat.h"
++
++#include <cassert>
++#include <cstdio>
++#include <cstring>
++#include <string>
++#include <vector>
++
++using namespace arena_c01;
++
++static std::string fixture_path()
++{
++    return std::string("../src/learned_policy_fixtures/policy-seed101-rcw1.bin");
++}
++
++static std::vector<uint8_t> read_file(const char *path)
++{
++    std::vector<uint8_t> bytes;
++    std::FILE *file = std::fopen(path, "rb");
++    if (!file) return bytes;
++    unsigned char buffer[4096];
++    size_t got = 0;
++    while ((got = std::fread(buffer, 1, sizeof buffer, file)) > 0)
++        bytes.insert(bytes.end(), buffer, buffer + got);
++    std::fclose(file);
++    return bytes;
++}
++
++int main(int argc, char **argv)
++{
++    const std::string path = argc > 1 ? argv[1] : fixture_path();
++    const std::vector<uint8_t> blob = read_file(path.c_str());
++    std::printf("model: %s (%lu bytes)\n", path.c_str(),
++                static_cast<unsigned long>(blob.size()));
++    assert(!blob.empty());
++
++    // --- the seam opens the real seat with a well-formed config
++    SeatWindow window;
++    window.mode = seat_mode_from_env("auto");
++    assert(window.open(blob.data(), blob.size()) == kArenaLearnedOk);
++    assert(window.active());
++    assert(window.open_status == kArenaLearnedOk);
++    std::printf("open: active in %s mode\n", seat_mode_name(window.mode));
++
++    ArenaLearnedSeatStats stats = ArenaLearnedSeatStats();
++    assert(window.stats(&stats));
++    assert((stats.mode == kArenaLearnedModeAuto) || (stats.mode == kArenaLearnedModeLearned));
++    std::printf("stats: decisions=%lu learned=%lu planner=%lu mode=%s\n",
++                static_cast<unsigned long>(stats.decisions),
++                static_cast<unsigned long>(stats.learned),
++                static_cast<unsigned long>(stats.planner), seat_mode_name(stats.mode));
++
++    // --- a zeroed observation is not a valid ABI-v2 frame. The seat reports a
++    // caller fault rather than a decision, and the seam latches it: the planner
++    // steers for the rest of that session and the bridge is not asked again.
++    ArenaObservation bad = ArenaObservation();
++    ArenaLearnedDecision decision = ArenaLearnedDecision();
++    decision.turn = 1;
++    SeatWindow abi_window;
++    assert(abi_window.open(blob.data(), blob.size()) == kArenaLearnedOk);
++    assert(!abi_window.decide(&bad, 1.0, &decision));
++    assert(decision.turn == 0 && decision.source == 0);
++    assert(abi_window.failures == 1);
++    assert(abi_window.last_status == kArenaLearnedBadArgument);
++    assert(abi_window.faulted && !abi_window.wants_learned());
++    assert(!abi_window.decide(&bad, 1.5, &decision));
++    assert(abi_window.failures == 2);
++    const uint32_t abi_status = abi_window.last_status;
++    abi_window.close();
++    std::printf("mismatched observation ABI: status %u, planner retained\n", abi_status);
++
++    // --- a versioned observation with no local player cannot be steered by the
++    // policy: the seat answers with its planner and the seam records the reason.
++    ArenaObservation empty = ArenaObservation();
++    empty.abi_version = arena_observation_version();
++    empty.generation = 1;
++    empty.capture_tick = 1;
++    ArenaLearnedDecision empty_decision = ArenaLearnedDecision();
++    empty_decision.turn = -1;
++    assert(window.decide(&empty, 2.0, &empty_decision));
++    assert(empty_decision.source != kArenaLearnedSourceLearned);
++    assert(window.planner_decisions == 1 && window.learned_decisions == 0);
++    assert(window.last_fallback != kArenaLearnedFallbackNone);
++    std::printf("observation without a local player: fallback=%s\n",
++                fallback_name(window.last_fallback));
++
++    // --- runtime disable and restore, the journey a guest sees when the policy
++    // is switched off mid-session.
++    assert(window.set_mode(kArenaLearnedModePlanner) == kArenaLearnedOk);
++    assert(window.mode == kArenaLearnedModePlanner && !window.wants_learned());
++    assert(window.stats(&stats) && stats.mode == kArenaLearnedModePlanner);
++    assert(window.decide(&empty, 3.0, &empty_decision));
++    assert(empty_decision.source != kArenaLearnedSourceLearned);
++    assert(window.set_mode(kArenaLearnedModeAuto) == kArenaLearnedOk);
++    assert(window.mode == kArenaLearnedModeAuto && window.wants_learned());
++    assert(window.stats(&stats) && stats.mode == kArenaLearnedModeAuto);
++    assert(window.set_mode(9) == kArenaLearnedBadConfig);
++    assert(window.mode == kArenaLearnedModeAuto);
++    std::printf("modes: planner and auto switch accepted, invalid mode refused\n");
++
++    // --- session end releases the seat; a new window opens a fresh one.
++    window.close();
++    assert(!window.active() && !window.attempted);
++    assert(window.open(blob.data(), blob.size()) == kArenaLearnedOk);
++    assert(window.active() && window.decisions == 0);
++    window.close();
++    assert(!window.active());
++    std::printf("lifecycle: closed and reopened cleanly\n");
++
++    // --- a corrupted blob is refused at open, and the seam stays on the
++    // planner rather than steering with an unloaded policy.
++    SeatWindow broken;
++    broken.mode = kArenaLearnedModeLearned;
++    std::vector<uint8_t> garbage(blob.size(), 0x5a);
++    const uint32_t broken_status = broken.open(garbage.data(), garbage.size());
++    assert(broken_status != kArenaLearnedOk);
++    assert(!broken.active());
++    assert(!broken.decide(&empty, 4.0, &empty_decision));
++    assert(broken.failures == 1);
++    broken.close();
++    std::printf("corrupted model: open refused with status %u, planner retained\n",
++                broken_status);
++
++    std::printf("c01 learned seat link test passed\n");
++    return 0;
++}
+diff --git a/integration/bridge/cpp_tests/c01_learned_seat_test.cpp b/integration/bridge/cpp_tests/c01_learned_seat_test.cpp
+new file mode 100644
+index 0000000..d1df513
+--- /dev/null
++++ b/integration/bridge/cpp_tests/c01_learned_seat_test.cpp
+@@ -0,0 +1,398 @@
++// Native tests for the C01 learned steering seat seam: mode selection, the
++// open/decide/close lifecycle, fallback accounting and the disabled policy.
++// The seat's C ABI is faked here, so the test proves the client-side contract
++// (what the client asks the bridge and what it does with the answer) without an
++// engine, a model or the bridge library.
++// Build: g++ -std=c++17 -I integration/include cpp_tests/c01_learned_seat_test.cpp
++#include "c01_learned_seat.h"
++
++#include <cassert>
++#include <cstdio>
++
++using namespace arena_c01;
++
++// ---------------------------------------------------------------- fake seat
++struct ArenaLearnedSeat {
++    uint32_t mode;
++    double last_time;
++};
++
++static uint32_t fake_open_status = kArenaLearnedOk;
++static uint32_t fake_open_calls = 0;
++static ArenaLearnedSeatConfig fake_open_config;
++static size_t fake_open_len = 0;
++static const uint8_t *fake_open_blob = 0;
++
++static uint32_t fake_decide_status = kArenaLearnedOk;
++static ArenaLearnedDecision fake_decision;
++static uint32_t fake_decide_calls = 0;
++static double fake_decide_time = 0;
++
++static uint32_t fake_set_mode_status = kArenaLearnedOk;
++static uint32_t fake_set_mode_calls = 0;
++static uint32_t fake_set_mode_last = 0xffffffffu;
++
++static uint32_t fake_stats_status = kArenaLearnedOk;
++static ArenaLearnedSeatStats fake_stats;
++
++static uint32_t fake_close_calls = 0;
++
++static ArenaLearnedSeat *fake_seat()
++{
++    static ArenaLearnedSeat seat = {kArenaLearnedModeAuto, 0.0};
++    return &seat;
++}
++
++static void reset_fakes()
++{
++    fake_open_status = kArenaLearnedOk;
++    fake_open_calls = 0;
++    fake_open_len = 0;
++    fake_open_blob = 0;
++    fake_decide_status = kArenaLearnedOk;
++    fake_decision = ArenaLearnedDecision();
++    fake_decide_calls = 0;
++    fake_decide_time = 0;
++    fake_set_mode_status = kArenaLearnedOk;
++    fake_set_mode_calls = 0;
++    fake_set_mode_last = 0xffffffffu;
++    fake_stats_status = kArenaLearnedOk;
++    fake_stats = ArenaLearnedSeatStats();
++    fake_close_calls = 0;
++}
++
++extern "C" {
++
++uint32_t arena_learned_seat_open(const uint8_t *blob, size_t len,
++                                 const ArenaLearnedSeatConfig *config,
++                                 ArenaLearnedSeat **out)
++{
++    ++fake_open_calls;
++    fake_open_blob = blob;
++    fake_open_len = len;
++    if (config) fake_open_config = *config;
++    if (fake_open_status != kArenaLearnedOk) {
++        if (out) *out = 0;
++        return fake_open_status;
++    }
++    ArenaLearnedSeat *seat = fake_seat();
++    seat->mode = config ? config->mode : static_cast<uint32_t>(kArenaLearnedModeAuto);
++    if (out) *out = seat;
++    return kArenaLearnedOk;
++}
++
++uint32_t arena_learned_seat_decide(ArenaLearnedSeat *seat, const void *observation,
++                                   double simulation_time, ArenaLearnedDecision *out)
++{
++    ++fake_decide_calls;
++    fake_decide_time = simulation_time;
++    assert(seat != 0);
++    assert(observation != 0);
++    if (fake_decide_status != kArenaLearnedOk) return fake_decide_status;
++    if (out) *out = fake_decision;
++    return kArenaLearnedOk;
++}
++
++uint32_t arena_learned_seat_stats(const ArenaLearnedSeat *seat, ArenaLearnedSeatStats *out)
++{
++    assert(seat != 0);
++    if (fake_stats_status != kArenaLearnedOk) return fake_stats_status;
++    if (out) *out = fake_stats;
++    return kArenaLearnedOk;
++}
++
++uint32_t arena_learned_seat_set_mode(ArenaLearnedSeat *seat, uint32_t mode)
++{
++    ++fake_set_mode_calls;
++    fake_set_mode_last = mode;
++    assert(seat != 0);
++    if (fake_set_mode_status != kArenaLearnedOk) return fake_set_mode_status;
++    seat->mode = mode;
++    return kArenaLearnedOk;
++}
++
++void arena_learned_seat_close(ArenaLearnedSeat *seat)
++{
++    ++fake_close_calls;
++    assert(seat != 0);
++}
++
++}  // extern "C"
++
++// ------------------------------------------------------------------ helpers
++static const uint8_t kWeights[4] = {'R', 'C', 'W', '1'};
++
++static ArenaLearnedDecision learned_decision(int8_t turn, uint8_t action)
++{
++    ArenaLearnedDecision decision = ArenaLearnedDecision();
++    decision.turn = turn;
++    decision.source = kArenaLearnedSourceLearned;
++    decision.action = action;
++    decision.has_action = 1;
++    return decision;
++}
++
++// -------------------------------------------------------------------- tests
++static void the_closed_seam_keeps_the_planner_in_charge()
++{
++    reset_fakes();
++    SeatWindow window;
++    assert(!window.active());
++    assert(!window.wants_learned());  // nothing can steer before a seat opens
++    ArenaLearnedDecision out;
++    out.turn = 1;  // must be cleared by a failed decide
++    assert(!window.decide(&window, 1.0, &out));
++    assert(out.turn == 0 && out.source == 0);
++    assert(window.failures == 1);
++    assert(window.decisions == 0);
++    assert(fake_decide_calls == 0);
++}
++
++static void modes_parse_from_the_environment()
++{
++    assert(seat_mode_from_env(0) == kArenaLearnedModeAuto);
++    assert(seat_mode_from_env("") == kArenaLearnedModeAuto);
++    assert(seat_mode_from_env("auto") == kArenaLearnedModeAuto);
++    assert(seat_mode_from_env("learned") == kArenaLearnedModeLearned);
++    assert(seat_mode_from_env("on") == kArenaLearnedModeLearned);
++    assert(seat_mode_from_env("1") == kArenaLearnedModeLearned);
++    assert(seat_mode_from_env("planner") == kArenaLearnedModePlanner);
++    assert(seat_mode_from_env("off") == kArenaLearnedModePlanner);
++    assert(seat_mode_from_env("0") == kArenaLearnedModePlanner);
++    // Unknown values never disable the policy silently; auto stays in force.
++    assert(seat_mode_from_env("Learned") == kArenaLearnedModeAuto);
++    assert(seat_mode_from_env("banana") == kArenaLearnedModeAuto);
++    assert(seat_mode_valid(kArenaLearnedModePlanner));
++    assert(seat_mode_valid(kArenaLearnedModeLearned));
++    assert(seat_mode_valid(kArenaLearnedModeAuto));
++    assert(!seat_mode_valid(3));
++}
++
++static void the_action_index_maps_onto_the_training_turns()
++{
++    assert(learned_action_to_turn(0) == 0);   // straight
++    assert(learned_action_to_turn(1) == -1);  // left, TURN_LEFT
++    assert(learned_action_to_turn(2) == 1);   // right, TURN_RIGHT
++    assert(learned_action_to_turn(3) == 0);   // unknown index never turns
++    assert(!seat_turn_acts(0));
++    assert(seat_turn_acts(-1));
++    assert(seat_turn_acts(1));
++}
++
++static void opening_hands_the_bridge_a_well_formed_config_once()
++{
++    reset_fakes();
++    SeatWindow window;
++    window.mode = seat_mode_from_env("learned");
++    assert(window.open(kWeights, sizeof kWeights) == kArenaLearnedOk);
++    assert(window.active() && window.open_status == kArenaLearnedOk);
++    assert(fake_open_calls == 1);
++    assert(fake_open_blob == kWeights && fake_open_len == sizeof kWeights);
++    assert(fake_open_config.version == kLearnedSeatConfigVersion);
++    assert(fake_open_config.size == sizeof(ArenaLearnedSeatConfig));
++    assert(fake_open_config.mode == kArenaLearnedModeLearned);
++    assert(fake_open_config.reserved == 0);
++    // Round boundaries and repeated opens never reload the policy.
++    assert(window.open(kWeights, sizeof kWeights) == kArenaLearnedOk);
++    window.reset_window();
++    assert(window.open(0, 0) == kArenaLearnedOk);
++    assert(fake_open_calls == 1);
++}
++
++static void a_policy_that_cannot_load_returns_the_planner()
++{
++    reset_fakes();
++    fake_open_status = kArenaLearnedNoModel;
++    SeatWindow window;
++    window.mode = kArenaLearnedModeLearned;
++    assert(window.open(0, 0) == kArenaLearnedNoModel);
++    assert(!window.active());
++    assert(window.open_status == kArenaLearnedNoModel);
++    ArenaLearnedDecision out;
++    assert(!window.decide(&window, 1.0, &out));
++    assert(window.failures == 1 && window.learned_decisions == 0);
++    // Close on a window that never opened must not reach the bridge.
++    window.close();
++    assert(fake_close_calls == 0);
++    assert(!window.active() && !window.attempted);
++}
++
++static void a_learned_decision_reaches_the_caller_unchanged()
++{
++    reset_fakes();
++    SeatWindow window;
++    assert(window.open(kWeights, sizeof kWeights) == kArenaLearnedOk);
++    fake_decision = learned_decision(-1, 1);
++    ArenaLearnedDecision out;
++    assert(window.decide(&window, 12.5, &out));
++    assert(out.turn == -1 && out.source == kArenaLearnedSourceLearned);
++    assert(out.action == 1 && out.has_action == 1);
++    assert(fake_decide_time == 12.5);
++    assert(window.decisions == 1 && window.learned_decisions == 1);
++    assert(window.planner_decisions == 0);
++    assert(window.last_fallback == kArenaLearnedFallbackNone);
++}
++
++static void a_seat_fallback_is_recorded_and_not_steered_as_learned()
++{
++    reset_fakes();
++    SeatWindow window;
++    assert(window.open(kWeights, sizeof kWeights) == kArenaLearnedOk);
++    ArenaLearnedDecision decision = ArenaLearnedDecision();
++    decision.turn = 1;
++    decision.source = kArenaLearnedSourcePlanner;
++    decision.reason = kArenaLearnedFallbackNonFiniteOutput;
++    fake_decision = decision;
++    ArenaLearnedDecision out;
++    assert(window.decide(&window, 2.0, &out));
++    // The decision exists, but it is the seat's planner, not the policy: the
++    // client must steer this frame with the planner ABI instead.
++    assert(out.source == kArenaLearnedSourcePlanner);
++    assert(window.planner_decisions == 1 && window.learned_decisions == 0);
++    assert(window.last_fallback == kArenaLearnedFallbackNonFiniteOutput);
++    assert(window.decisions == 1);
++}
++
++static void a_status_fault_clears_the_decision_and_counts_once()
++{
++    reset_fakes();
++    SeatWindow window;
++    assert(window.open(kWeights, sizeof kWeights) == kArenaLearnedOk);
++    fake_decide_status = kArenaLearnedBadArgument;  // ABI mismatch
++    ArenaLearnedDecision out = learned_decision(1, 2);
++    assert(!window.decide(&window, 3.0, &out));
++    assert(out.turn == 0 && out.source == 0);
++    assert(window.failures == 1);
++    assert(window.decisions == 0 && window.learned_decisions == 0);
++    assert(window.last_status == kArenaLearnedBadArgument);
++    assert(window.consecutive_failures == 1);
++    // A caller-side fault latches: the bridge is not asked again this session
++    // and the policy is no longer wanted, so the planner steers every frame.
++    assert(window.faulted);
++    assert(!window.wants_learned());
++    assert(!window.decide(&window, 3.5, &out));
++    assert(fake_decide_calls == 1);
++    assert(window.failures == 2);
++    // Round boundaries keep the latch; a new session clears it.
++    window.reset_window();
++    assert(window.faulted && !window.wants_learned());
++    window.close();
++    assert(!window.faulted);
++}
++
++static void the_policy_is_disabled_and_restored_at_runtime()
++{
++    reset_fakes();
++    SeatWindow window;
++    assert(window.open(kWeights, sizeof kWeights) == kArenaLearnedOk);
++    assert(window.set_mode(kArenaLearnedModePlanner) == kArenaLearnedOk);
++    assert(fake_set_mode_calls == 1 && fake_set_mode_last == kArenaLearnedModePlanner);
++    assert(window.mode == kArenaLearnedModePlanner);
++    assert(!window.wants_learned());  // ordinary gameplay: planner only
++    ArenaLearnedDecision out;
++    assert(window.decide(&window, 4.0, &out));
++    assert(!window.wants_learned());
++
++    assert(window.set_mode(kArenaLearnedModeAuto) == kArenaLearnedOk);
++    assert(window.mode == kArenaLearnedModeAuto && window.wants_learned());
++    assert(fake_set_mode_last == kArenaLearnedModeAuto);
++
++    // An invalid mode is refused and leaves the current mode in force.
++    assert(window.set_mode(7) == kArenaLearnedBadConfig);
++    assert(window.mode == kArenaLearnedModeAuto);
++    assert(fake_set_mode_calls == 2);
++
++    // A refused bridge-side switch keeps the previous mode and stays usable.
++    fake_set_mode_status = kArenaLearnedNoModel;
++    assert(window.set_mode(kArenaLearnedModeLearned) == kArenaLearnedNoModel);
++    assert(window.mode == kArenaLearnedModeAuto);
++    assert(window.active());
++}
++
++static void learned_mode_without_a_seat_is_refused()
++{
++    reset_fakes();
++    fake_open_status = kArenaLearnedNoModel;
++    SeatWindow window;
++    assert(window.open(0, 0) == kArenaLearnedNoModel);
++    assert(window.set_mode(kArenaLearnedModeLearned) == kArenaLearnedNoModel);
++    assert(window.mode == kArenaLearnedModeAuto);
++    assert(window.set_mode(kArenaLearnedModePlanner) == kArenaLearnedOk);
++    assert(window.mode == kArenaLearnedModePlanner);
++}
++
++static void closing_releases_the_seat_once_and_reopens_cleanly()
++{
++    reset_fakes();
++    SeatWindow window;
++    assert(window.open(kWeights, sizeof kWeights) == kArenaLearnedOk);
++    fake_decision = learned_decision(1, 2);
++    ArenaLearnedDecision out;
++    assert(window.decide(&window, 5.0, &out));
++    assert(window.decisions == 1);
++
++    window.close();
++    assert(fake_close_calls == 1);
++    assert(!window.active() && !window.attempted);
++    assert(window.decisions == 0 && window.learned_decisions == 0);
++    window.close();
++    assert(fake_close_calls == 1);  // never a double close
++
++    // A new capture window opens a fresh seat.
++    assert(window.open(kWeights, sizeof kWeights) == kArenaLearnedOk);
++    assert(fake_open_calls == 2);
++    assert(window.active());
++    window.close();
++    assert(fake_close_calls == 2);
++}
++
++static void stats_pass_through_and_fail_without_a_seat()
++{
++    reset_fakes();
++    SeatWindow window;
++    ArenaLearnedSeatStats stats;
++    assert(!window.stats(&stats));
++    assert(window.open(kWeights, sizeof kWeights) == kArenaLearnedOk);
++    fake_stats.decisions = 9;
++    fake_stats.learned = 6;
++    fake_stats.mode = kArenaLearnedModeAuto;
++    assert(window.stats(&stats));
++    assert(stats.decisions == 9 && stats.learned == 6);
++    assert(!window.stats(0));
++    fake_stats_status = kArenaLearnedBadArgument;
++    assert(!window.stats(&stats));
++}
++
++static void names_cover_every_reason_the_bridge_can_report()
++{
++    assert(std::strcmp(fallback_name(kArenaLearnedFallbackNone), "none") == 0);
++    assert(std::strcmp(fallback_name(kArenaLearnedFallbackLoadFailed), "load-failed") == 0);
++    assert(std::strcmp(fallback_name(kArenaLearnedFallbackNonFiniteOutput),
++                       "non-finite-output") == 0);
++    assert(std::strcmp(fallback_name(kArenaLearnedFallbackPlannerUnavailable),
++                       "planner-unavailable") == 0);
++    assert(std::strcmp(fallback_name(99), "unknown") == 0);
++    assert(std::strcmp(seat_mode_name(kArenaLearnedModePlanner), "planner") == 0);
++    assert(std::strcmp(seat_mode_name(kArenaLearnedModeLearned), "learned") == 0);
++    assert(std::strcmp(seat_mode_name(kArenaLearnedModeAuto), "auto") == 0);
++    assert(std::strcmp(seat_mode_name(9), "unknown") == 0);
++}
++
++int main()
++{
++    the_closed_seam_keeps_the_planner_in_charge();
++    modes_parse_from_the_environment();
++    the_action_index_maps_onto_the_training_turns();
++    opening_hands_the_bridge_a_well_formed_config_once();
++    a_policy_that_cannot_load_returns_the_planner();
++    a_learned_decision_reaches_the_caller_unchanged();
++    a_seat_fallback_is_recorded_and_not_steered_as_learned();
++    a_status_fault_clears_the_decision_and_counts_once();
++    the_policy_is_disabled_and_restored_at_runtime();
++    learned_mode_without_a_seat_is_refused();
++    closing_releases_the_seat_once_and_reopens_cleanly();
++    stats_pass_through_and_fail_without_a_seat();
++    names_cover_every_reason_the_bridge_can_report();
++    std::printf("c01 learned seat tests passed\n");
++    return 0;
++}
+diff --git a/integration/bridge/src/observation.cpp b/integration/bridge/src/observation.cpp
+index 3739530..8485258 100644
+--- a/integration/bridge/src/observation.cpp
++++ b/integration/bridge/src/observation.cpp
+@@ -3,6 +3,7 @@
+ #include "arena_abi_assertions.hpp"
+ #include "route_sampling.hpp"
+ #include "c01_measurement_window.hpp"
++#include "c01_learned_seat.h"
+ #include "eAdvWall.h"
+ #include "eGrid.h"
+ #include "ePlayer.h"
+@@ -111,6 +112,97 @@ int c01_last_decided_turn = 0;
+ double c01_last_decision_time = 0;
+ uint64_t c01_window_opened_tick = 0, c01_decisions = 0, c01_turns_issued = 0;
+ 
++// Learned-seat wiring. The seat is opened when steering first acts after a
++// session reset and closed on the next reset, so every capture window runs
++// against exactly one seat. Policy blob: RETROCYCLES_ARENA_MODEL names the
++// learned-weights file; when unset or unreadable the seat opens without weights
++// and every decision falls back to the planner, so the capture still steers.
++// RETROCYCLES_ARENA_SEAT_MODE picks planner/learned/auto and defaults to auto.
++// The window keeps its own accounting so capture evidence shows which code
++// steered and why the planner took over.
++arena_c01::SeatWindow c01_seat;
++uint64_t c01_learned_turns = 0, c01_planner_turns = 0;
++ArenaLearnedSeatStats c01_seat_last_stats = {};
++
++// Reads the model file into memory. Returns an empty vector exactly when no
++// bytes were read (unset variable, unreadable file or empty file); in every
++// case the seat still opens and the bridge decides which weights apply.
++static std::vector<uint8_t> c01_read_model_file()
++{
++    std::vector<uint8_t> bytes;
++    const char *path = std::getenv("RETROCYCLES_ARENA_MODEL");
++    if (!path || !*path) return bytes;  // no override: seat uses its defaults
++    std::FILE *file = std::fopen(path, "rb");
++    if (!file) return bytes;  // unreadable: seat opens without weights
++    if (std::fseek(file, 0, SEEK_END) != 0) { std::fclose(file); return bytes; }
++    long size = std::ftell(file);
++    if (size <= 0) { std::fclose(file); return bytes; }
++    std::rewind(file);
++    bytes.resize(static_cast<size_t>(size));
++    size_t got = std::fread(bytes.data(), 1, bytes.size(), file);
++    std::fclose(file);
++    if (got == 0) bytes.clear();
++    bytes.resize(got);
++    return bytes;
++}
++
++// Opens the seat once per capture window in the mode the environment asks for.
++// Learned mode without weights is refused by the bridge; a refusal leaves the
++// window inactive and the deterministic planner in charge.
++static void c01_seat_open()
++{
++    if (c01_seat.attempted) return;
++    c01_seat.mode =
++        arena_c01::seat_mode_from_env(std::getenv("RETROCYCLES_ARENA_SEAT_MODE"));
++    std::vector<uint8_t> model = c01_read_model_file();
++    c01_seat.open(model.empty() ? nullptr : model.data(), model.size());
++}
++
++}  // namespace
++
++// Exposed for tests and the capture verifier: one accounting window per
++// capture session. arena_capture_c01_learned_reset starts a new window on the
++// same open seat, so a round boundary does not reload the policy.
++void arena_capture_c01_learned_reset()
++{
++    c01_learned_turns = 0;
++    c01_planner_turns = 0;
++    c01_seat.reset_window();
++}
++
++uint32_t arena_capture_c01_learned_open_status() { return c01_seat.open_status; }
++
++uint32_t arena_capture_c01_learned_mode() { return c01_seat.mode; }
++
++uint64_t arena_capture_c01_learned_turns() { return c01_learned_turns; }
++
++uint64_t arena_capture_c01_planner_turns() { return c01_planner_turns; }
++
++int arena_capture_c01_learned_active() { return c01_seat.active() ? 1 : 0; }
++
++uint64_t arena_capture_c01_learned_decisions() { return c01_seat.decisions; }
++
++uint64_t arena_capture_c01_learned_failures() { return c01_seat.failures; }
++
++uint32_t arena_capture_c01_learned_last_fallback() { return c01_seat.last_fallback; }
++
++uint32_t arena_capture_c01_learned_last_status() { return c01_seat.last_status; }
++
++int arena_capture_c01_learned_faulted() { return c01_seat.faulted ? 1 : 0; }
++
++const char *arena_capture_c01_learned_mode_name() { return arena_c01::seat_mode_name(c01_seat.mode); }
++
++const char *arena_capture_c01_learned_fallback_name()
++{
++    return arena_c01::fallback_name(c01_seat.last_fallback);
++}
++
++const ArenaLearnedSeatStats *arena_capture_c01_learned_stats()
++{
++    if (!c01_seat.stats(&c01_seat_last_stats)) return nullptr;
++    return &c01_seat_last_stats;
++}
++
+ arena_c01::SteeringMode c01_mode()
+ {
+     if (!c01_steering_mode_read) {
+@@ -123,14 +215,17 @@ arena_c01::SteeringMode c01_mode()
+ 
+ void reset_c01_session()
+ {
++    c01_seat.close();
++    c01_learned_turns = 0;
++    c01_planner_turns = 0;
++    c01_seat_last_stats = ArenaLearnedSeatStats();
+     c01_measurement_window = arena_c01::MeasurementWindow();
+     c01_last_decided_turn = 0;
+     c01_last_decision_time = 0;
+     c01_window_opened_tick = 0;
+ }
+ 
+-void c01_steering_apply(const ArenaBounds &bounds, float time);
+-}
++void c01_steering_apply(const ArenaObservation &obs, float time);
+ 
+ std::ofstream preflight_progress_stream;
+ 
+@@ -646,7 +741,7 @@ void arena_capture_step(eGrid &grid, float time, uint32_t mode)
+                         c01_detail.local_marker_count, metrics.generation, metrics.tick))
+                     c01_window_opened_tick = metrics.tick;
+                 if (arena_c01::steering_act_allowed(c01_mode(), c01_measurement_window))
+-                    c01_steering_apply(obs.bounds, time);
++                    c01_steering_apply(obs, time);
+             }
+         }
+     }
+@@ -654,8 +749,9 @@ void arena_capture_step(eGrid &grid, float time, uint32_t mode)
+ }
+ 
+ namespace {
+-void c01_steering_apply(const ArenaBounds &bounds, float time)
++void c01_steering_apply(const ArenaObservation &obs, float time)
+ {
++    const ArenaBounds &bounds = obs.bounds;
+     auto *local = ePlayer::PlayerConfig(0);
+     ePlayerNetID *player = local ? static_cast<ePlayerNetID *>(local->netPlayer) : nullptr;
+     gCycle *cycle = player ? dynamic_cast<gCycle *>(player->Object()) : nullptr;
+@@ -673,7 +769,32 @@ void c01_steering_apply(const ArenaBounds &bounds, float time)
+     input.simulation_time = time;
+     input.last_decision_time = c01_last_decision_time;
+     ArenaSteeringDecision decision = {};
+-    if (arena_c01_steering_decide(&input, &decision) != 0) return;
++    // Seat decide: the seat is opened lazily on the first acting frame in the
++    // mode RETROCYCLES_ARENA_SEAT_MODE selects (auto when unset). Only a
++    // decision the seat reports as the policy's steers the cycle, and only a
++    // turn reaches gCycle::Act. An absent seat, an open refusal, a decide fault
++    // or a seat-internal fallback all hand the frame to the deterministic
++    // planner below, so a missing or broken policy changes nothing a guest sees.
++    c01_seat_open();
++    ArenaLearnedDecision learned = {};
++    if (c01_seat.wants_learned() && c01_seat.decide(&obs, time, &learned) &&
++        learned.source == kArenaLearnedSourceLearned) {
++        ++c01_decisions;
++        if (!arena_c01::seat_turn_acts(learned.turn)) return;  // straight: hold heading
++        c01_last_decision_time = time;
++        c01_last_decided_turn = learned.turn;
++        TransitionActionSourceGuard guard(3);  // Policy: learned seat decision
++        cycle->Act(learned.turn < 0 ? &eGameObject::se_turnLeft : &eGameObject::se_turnRight,
++                   1);
++        ++c01_learned_turns;
++        ++c01_turns_issued;
++        return;
++    }
++    // Deterministic planner: the same cadence, hysteresis and reason handling a
++    // capture without a policy uses.
++    if (arena_c01_steering_decide(&input, &decision) != 0) {
++        return;
++    }
+     ++c01_decisions;
+     if (decision.reason == ARENA_STEERING_REASON_CADENCE) return;
+     c01_last_decision_time = time;
+@@ -685,6 +806,7 @@ void c01_steering_apply(const ArenaBounds &bounds, float time)
+         return;
+     TransitionActionSourceGuard guard(3);  // Policy: C01 steering decision
+     cycle->Act(decision.turn < 0 ? &eGameObject::se_turnLeft : &eGameObject::se_turnRight, 1);
++    ++c01_planner_turns;
+     ++c01_turns_issued;
+ }
+ }  // namespace
+diff --git a/integration/include/c01_learned_seat.h b/integration/include/c01_learned_seat.h
+new file mode 100644
+index 0000000..10736c1
+--- /dev/null
++++ b/integration/include/c01_learned_seat.h
+@@ -0,0 +1,326 @@
++#ifndef RETROCYCLES_C01_LEARNED_SEAT_H
++#define RETROCYCLES_C01_LEARNED_SEAT_H
++
++// C++ side of the learned steering seat. The seat lives in the bridge library
++// (learned_seat.rs): its `arena_learned_seat_*` C ABI is declared here verbatim
++// so the native build links against the same contract the Python host tests.
++//
++// Wiring: when the steering mode asks for the policy (learned or auto), the
++// client opens the seat at session start, asks it for every steering decision,
++// and closes it when the session ends. Only a decision the seat reports as
++// learned steers the cycle; any fallback hands the frame back to the
++// deterministic planner ABI so guest behaviour never changes underneath a
++// failed or absent policy. Policy blob: RETROCYCLES_ARENA_MODEL names the
++// learned-weights file; when unset or unreadable the seat opens without weights
++// and every decision falls back to the planner, so the capture still steers.
++// RETROCYCLES_ARENA_SEAT_MODE selects planner/learned/auto. Every check is
++// recorded so capture evidence shows exactly which code steered.
++
++#include <stddef.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++// Status codes, mirror of learned_seat.rs ARENA_LEARNED_*.
++enum {
++    kArenaLearnedOk = 0,
++    kArenaLearnedBadArgument = 1,
++    kArenaLearnedBadConfig = 2,
++    kArenaLearnedNoModel = 3,
++};
++
++// Seat modes, mirror of learned_seat.rs Mode.
++enum {
++    kArenaLearnedModePlanner = 0,
++    kArenaLearnedModeLearned = 1,
++    kArenaLearnedModeAuto = 2,
++};
++
++// Fallback reasons, mirror of learned_seat.rs Fallback::code().
++enum {
++    kArenaLearnedFallbackNone = 0,
++    kArenaLearnedFallbackLoadFailed = 1,
++    kArenaLearnedFallbackAbiVersion = 2,
++    kArenaLearnedFallbackNoLocalPlayer = 3,
++    kArenaLearnedFallbackDegenerateHeading = 4,
++    kArenaLearnedFallbackNonFiniteObservation = 5,
++    kArenaLearnedFallbackWrongObservationDim = 6,
++    kArenaLearnedFallbackNonFiniteOutput = 7,
++    kArenaLearnedFallbackPlannerUnavailable = 8,
++};
++
++// Decision sources, mirror of learned_seat.rs Source::code().
++enum {
++    kArenaLearnedSourcePlanner = 1,
++    kArenaLearnedSourceLearned = 2,
++};
++
++typedef struct ArenaLearnedSeatConfig {
++    uint32_t version;  // must be 1
++    uint32_t size;     // sizeof(ArenaLearnedSeatConfig)
++    uint32_t mode;     // kArenaLearnedMode*
++    uint32_t reserved;
++} ArenaLearnedSeatConfig;
++
++typedef struct ArenaLearnedDecision {
++    int8_t turn;      // -1 left, 0 straight, +1 right
++    uint8_t source;   // kArenaLearnedSource*
++    uint8_t action;   // argmax action index when has_action
++    uint8_t has_action;
++    uint32_t reason;  // kArenaLearnedFallback*, 0 when none
++    double next_decision_time;
++} ArenaLearnedDecision;
++
++typedef struct ArenaLearnedSeatStats {
++    uint64_t decisions;
++    uint64_t learned;
++    uint64_t planner;
++    uint64_t encode_failures;
++    uint64_t inference_failures;
++    uint64_t load_failures;
++    uint32_t last_fallback;
++    uint32_t mode;
++} ArenaLearnedSeatStats;
++
++typedef struct ArenaLearnedSeat ArenaLearnedSeat;  // opaque bridge-side seat
++
++uint32_t arena_learned_seat_open(const uint8_t *blob, size_t len,
++                                 const ArenaLearnedSeatConfig *config,
++                                 ArenaLearnedSeat **out);
++uint32_t arena_learned_seat_decide(ArenaLearnedSeat *seat,
++                                   const void *observation,
++                                   double simulation_time,
++                                   ArenaLearnedDecision *out);
++uint32_t arena_learned_seat_stats(const ArenaLearnedSeat *seat,
++                                  ArenaLearnedSeatStats *out);
++uint32_t arena_learned_seat_set_mode(ArenaLearnedSeat *seat, uint32_t mode);
++void arena_learned_seat_close(ArenaLearnedSeat *seat);
++
++#ifdef __cplusplus
++}  // extern "C"
++#endif
++
++#ifdef __cplusplus
++#include <cstring>
++
++namespace arena_c01 {
++
++// The config version the bridge accepts; learned_seat.rs rejects anything else.
++static const uint32_t kLearnedSeatConfigVersion = 1;
++
++// Turns a learned action index into the same -1/0/+1 turn the planner ABI
++// emits. The policy's action indices map onto turns through the training
++// layout ACTION_TO_TURN = (straight, left, right) with TURN_LEFT = -1 and
++// TURN_RIGHT = +1, so index 1 is a left turn and index 2 a right turn.
++inline int8_t learned_action_to_turn(uint8_t action) {
++    switch (action) {
++    case 1: return -1;  // left
++    case 2: return 1;   // right
++    default: return 0;  // straight, including any unknown index
++    }
++}
++
++// A seat decision steers the cycle only when it asks for a turn. Turning left
++// and right are the only actions that move the cycle; straight keeps the
++// current heading and is not re-issued.
++inline bool seat_turn_acts(int turn) { return turn != 0; }
++
++// RETROCYCLES_ARENA_SEAT_MODE. Unset, empty or unknown keeps auto, the mode the
++// capture pipeline ships with: the policy steers when its weights load and the
++// planner steers otherwise. "planner"/"off"/"0" disables the policy; a capture
++// that must not be steered by the learned code sets it.
++inline uint32_t seat_mode_from_env(const char *value) {
++    if (value == 0 || *value == '\0') return kArenaLearnedModeAuto;
++    if (std::strcmp(value, "planner") == 0 || std::strcmp(value, "off") == 0 ||
++        std::strcmp(value, "0") == 0) {
++        return kArenaLearnedModePlanner;
++    }
++    if (std::strcmp(value, "learned") == 0 || std::strcmp(value, "on") == 0 ||
++        std::strcmp(value, "1") == 0) {
++        return kArenaLearnedModeLearned;
++    }
++    return kArenaLearnedModeAuto;
++}
++
++inline const char *seat_mode_name(uint32_t mode) {
++    switch (mode) {
++    case kArenaLearnedModePlanner: return "planner";
++    case kArenaLearnedModeLearned: return "learned";
++    case kArenaLearnedModeAuto: return "auto";
++    default: return "unknown";
++    }
++}
++
++inline const char *fallback_name(uint32_t reason) {
++    switch (reason) {
++    case kArenaLearnedFallbackNone: return "none";
++    case kArenaLearnedFallbackLoadFailed: return "load-failed";
++    case kArenaLearnedFallbackAbiVersion: return "abi-version";
++    case kArenaLearnedFallbackNoLocalPlayer: return "no-local-player";
++    case kArenaLearnedFallbackDegenerateHeading: return "degenerate-heading";
++    case kArenaLearnedFallbackNonFiniteObservation: return "non-finite-observation";
++    case kArenaLearnedFallbackWrongObservationDim: return "wrong-observation-dim";
++    case kArenaLearnedFallbackNonFiniteOutput: return "non-finite-output";
++    case kArenaLearnedFallbackPlannerUnavailable: return "planner-unavailable";
++    default: return "unknown";
++    }
++}
++
++inline bool seat_mode_valid(uint32_t mode) {
++    return mode == kArenaLearnedModePlanner || mode == kArenaLearnedModeLearned ||
++           mode == kArenaLearnedModeAuto;
++}
++
++// One seat per capture window. The window owns exactly one open seat: opening
++// twice keeps the first seat, closing twice closes once, and resetting the
++// counters between rounds keeps the seat warm so a round boundary does not
++// reload the policy. Every call is counted so capture evidence can show which
++// code steered, and a fault anywhere leaves `active()` false or
++// `wants_learned()` false, which puts the deterministic planner back in charge.
++struct SeatWindow {
++    ArenaLearnedSeat *seat;
++    uint32_t mode;           // requested kArenaLearnedMode*
++    uint32_t open_status;    // kArenaLearnedOk when the seat is active
++    bool attempted;          // an open has been attempted for this window
++    uint64_t decisions;      // seat decisions answered
++    uint64_t learned_decisions;  // decisions the policy produced
++    uint64_t planner_decisions;  // decisions the seat handed to its planner
++    uint64_t failures;       // decide() calls that could not answer
++    uint32_t last_fallback;  // last kArenaLearnedFallback* the seat reported
++    uint32_t last_status;    // last kArenaLearned* status decide() returned
++    uint32_t consecutive_failures;
++    bool faulted;            // the seat reported a caller/ABI fault; stop asking
++
++    SeatWindow()
++        : seat(0),
++          mode(kArenaLearnedModeAuto),
++          open_status(kArenaLearnedOk),
++          attempted(false),
++          decisions(0),
++          learned_decisions(0),
++          planner_decisions(0),
++          failures(0),
++          last_fallback(kArenaLearnedFallbackNone),
++          last_status(kArenaLearnedOk),
++          consecutive_failures(0),
++          faulted(false) {}
++
++    bool active() const { return seat != 0; }
++
++    // True when the policy may steer right now: a seat is open, the mode allows
++    // it, and the seat has not reported a caller-side fault.
++    bool wants_learned() const { return seat != 0 && !faulted && mode != kArenaLearnedModePlanner; }
++
++    // Opens the seat once per window. `blob`/`len` may be empty: the bridge then
++    // falls back to its embedded fixture weights, and a policy that still
++    // refuses to load leaves the window inactive with `open_status` explaining
++    // why. Returns the status of the first attempt; later calls are no-ops.
++    uint32_t open(const uint8_t *blob, size_t len) {
++        if (attempted) return open_status;
++        attempted = true;
++        ArenaLearnedSeatConfig config;
++        config.version = kLearnedSeatConfigVersion;
++        config.size = static_cast<uint32_t>(sizeof(ArenaLearnedSeatConfig));
++        config.mode = seat_mode_valid(mode) ? mode
++                                            : static_cast<uint32_t>(kArenaLearnedModeAuto);
++        config.reserved = 0;
++        ArenaLearnedSeat *opened = 0;
++        open_status = arena_learned_seat_open(blob, len, &config, &opened);
++        seat = (open_status == kArenaLearnedOk) ? opened : 0;
++        if (seat == 0 && open_status == kArenaLearnedOk) {
++            // A status of OK without a seat is a contract violation, not a
++            // usable seat: treat it as a fault so nothing dereferences it.
++            open_status = kArenaLearnedBadArgument;
++            faulted = true;
++        } else {
++            faulted = false;
++            last_status = kArenaLearnedOk;
++            consecutive_failures = 0;
++        }
++        return open_status;
++    }
++
++    // Asks the seat for this frame. False means the caller must use the planner
++    // path: no seat, a status-level fault, or a decision that is not the
++    // policy's. `out` is cleared first so a failed call cannot leak an earlier
++    // frame's turn into the game.
++    bool decide(const void *observation, double simulation_time,
++                ArenaLearnedDecision *out) {
++        if (out) *out = ArenaLearnedDecision();
++        if (seat == 0 || faulted) {
++            ++failures;
++            return false;
++        }
++        ArenaLearnedDecision decision = ArenaLearnedDecision();
++        const uint32_t status =
++            arena_learned_seat_decide(seat, observation, simulation_time, &decision);
++        last_status = status;
++        if (status != kArenaLearnedOk) {
++            ++failures;
++            ++consecutive_failures;
++            // A bad argument or config means the client and the bridge disagree
++            // about the ABI. Asking again every frame cannot fix that: latch the
++            // fault so the planner steers for the rest of the session and the
++            // capture evidence shows why, instead of retrying silently.
++            if (status == kArenaLearnedBadArgument || status == kArenaLearnedBadConfig)
++                faulted = true;
++            return false;
++        }
++        ++decisions;
++        consecutive_failures = 0;
++        if (decision.source == kArenaLearnedSourceLearned) {
++            ++learned_decisions;
++        } else {
++            ++planner_decisions;
++            if (decision.reason != kArenaLearnedFallbackNone) last_fallback = decision.reason;
++        }
++        if (out) *out = decision;
++        return true;
++    }
++
++    // Runtime enable/disable. The mode only changes when the bridge accepts it,
++    // so a policy that cannot load in learned mode leaves the previous mode in
++    // force instead of half-switching the seam.
++    uint32_t set_mode(uint32_t requested) {
++        if (!seat_mode_valid(requested)) return kArenaLearnedBadConfig;
++        if (seat != 0) {
++            const uint32_t status = arena_learned_seat_set_mode(seat, requested);
++            if (status != kArenaLearnedOk) return status;
++        } else if (attempted && requested == kArenaLearnedModeLearned) {
++            return kArenaLearnedNoModel;
++        }
++        mode = requested;
++        return kArenaLearnedOk;
++    }
++
++    bool stats(ArenaLearnedSeatStats *out) const {
++        if (seat == 0 || out == 0) return false;
++        return arena_learned_seat_stats(seat, out) == kArenaLearnedOk;
++    }
++
++    // Round boundary: counters restart, the seat stays open. A latched ABI fault
++    // is not cleared here: a new round cannot repair a mismatched bridge.
++    void reset_window() {
++        decisions = learned_decisions = planner_decisions = failures = 0;
++        last_fallback = kArenaLearnedFallbackNone;
++        consecutive_failures = 0;
++    }
++
++    // Session end. The window can be opened again afterwards.
++    void close() {
++        if (seat != 0) arena_learned_seat_close(seat);
++        seat = 0;
++        attempted = false;
++        open_status = kArenaLearnedOk;
++        faulted = false;
++        last_status = kArenaLearnedOk;
++        reset_window();
++    }
++};
++
++}  // namespace arena_c01
++#endif
++
++#endif  // RETROCYCLES_C01_LEARNED_SEAT_H

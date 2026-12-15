@@ -30,19 +30,20 @@ and steering counters in the game process.
 ## 1. Required source and patch files
 
 Tree in use: the transfer source extracted from the archive with SHA-256
-`A0D6B369504DC70EFED590E28B3F1090DA1200B143700D277C0B317E89554DB4`, plus the nine patches below.
+`A0D6B369504DC70EFED590E28B3F1090DA1200B143700D277C0B317E89554DB4`, plus the ten patches below.
 The archive alone is not sufficient — the checkout carries capture work beyond
 `integration/original-source.patch` (see `integration/BUILD-WINDOWS.md`), so the Windows machine
 must be given the same tree, not just the archive.
 
-Rows 1-8 apply to the extracted tree in this exact order. Rows 1-2 are sequential (the test patch
+Rows 1-9 apply to the extracted tree in this exact order. Rows 1-2 are sequential (the test patch
 edits code the first one adds); row 4 edits the file row 3 creates, so **`c01-steering-module` must
 be applied before `c01-steering-abi`** — the ABI patch's first hunk has no context to match without
-it. Rows 1-5 are required for the client build; rows 6-8 carry documentation, the Linux headless
-build, the ML interface and the audit corrections, and are needed to reproduce the whole validated
-tree.
+it. Rows 1-5 and row 9 are required for the client build; rows 6-8 carry documentation, the Linux
+headless build, the ML interface and the audit corrections, and are needed to reproduce the whole
+validated tree. Row 9 ships in this repository at `integration/patches/`, so a machine that only
+received the transfer set can still reproduce the tree.
 
-Row 9 is the native integration. The archive already carries it inside
+Row 10 is the native integration. The archive already carries it inside
 `upstream/armagetronad`, which ships no reset point, so row 9 is not applied to the extraction —
 the tree is checked *against* it instead, by reversing it out of `upstream/armagetronad` with
 `git apply -R --ignore-whitespace --check`. A clean reverse match means the archived native source
@@ -58,22 +59,23 @@ is pristine upstream `c8489cf5` plus that patch, in every file the patch declare
 | 6 | `patches/c01-docs.patch` | no (docs only) | not pinnable — see the note below |
 | 7 | `patches/phase7-headless-and-ml.patch` | no (docs, `integration/headless`, `integration/ml`, `integration/kaggle`) | not pinnable — see the note below |
 | 8 | `patches/c01-audit-corrections.patch` | no (docs, one import block, notebook evidence) | not pinnable — see the note below |
-| 9 | `patches/c01-native-integration-reconstructed.patch` | yes — already inside the archive; verified by reverse check, not applied | `a328edf4f1c86f307c75f05dbd68a70afca8f9fa1925ae087ead7beeb7e071b2` |
+| 9 | `integration/patches/c01-learned-seat-seam.patch` | yes (learned seat wiring, seat header, two native tests) | `9fe1bdd3f5ace5080e7c21357951d67936728e9a75c7d4d370b7e4c415e074fc` |
+| 10 | `patches/c01-native-integration-reconstructed.patch` | yes — already inside the archive; verified by reverse check, not applied | `a328edf4f1c86f307c75f05dbd68a70afca8f9fa1925ae087ead7beeb7e071b2` |
 
 Rows 6-8 are deliberately unpinned. `c01-docs.patch` contains this file,
 `phase7-headless-and-ml.patch` contains the status documents and `c01-audit-corrections.patch`
 contains all of them, so none of the three can carry its own digest without that digest becoming
 wrong the moment the patch is written. Pin them from the file hashes instead: apply rows 6-8 and
-check that the nine file hashes below match. Those nine values, with the rows 1-5 and row 9 patch
-hashes, are the gate.
+check that the twelve file hashes below match. Those twelve values, with the rows 1-5, row 9 and row 10
+patch hashes, are the gate.
 
 Row 8 is the 2026-12-13 audit incremental patch: F1 reproducibility scoping, F2 notebook-execution
 evidence and Gate I, F3 encoding, the E402 import cleanup, and this document's nine-patch flow. It
 touches documentation, one import block and the recorded notebook evidence only — no compiled file,
-so none of the rows 1-5 digests and none of the nine file hashes below change. Apply it after row 7
+so none of the rows 1-5 digests and none of the twelve file hashes below change besides the four row 9 adds. Apply it after row 7
 to reach the validated tree exactly.
 
-Row 9 is a reconstruction, not the original: it was rebuilt from pristine upstream `c8489cf5` to
+Row 10 is a reconstruction, not the original: it was rebuilt from pristine upstream `c8489cf5` to
 reproduce the native integration the archive already contains, so it is named
 `c01-native-integration-reconstructed.patch` and carries no claim of being the lost original. It
 adds the preflight call at `src/tron/gGame.cpp:2960`, route-segment identity tracking in
@@ -87,9 +89,14 @@ foreach ($p in 'provenance-executable-machine','provenance-header-tests','c01-st
                'c01-audit-corrections') {
     git apply --check "patches/$p.patch"; git apply "patches/$p.patch"
 }
+# row 9 ships with the repository, not with the transfer set
+git apply --check "integration/patches/c01-learned-seat-seam.patch"
+git apply "integration/patches/c01-learned-seat-seam.patch"
 ```
 
-`patch -p1 < patches/<name>.patch` is the Linux-verified equivalent (all eight report `rc=0`).
+`patch -p1 < patches/<name>.patch` is the Linux-verified equivalent for rows 1-8 (all eight report
+`rc=0`, 2026-12-13 run). Row 9 is checked and applied with `git apply` (rc=0 on the eight-patch tree,
+2026-12-15); its Linux `patch -p1` path was not separately re-verified.
 Without patch 3 the Rust crate never declares `mod c01_steering`, so `arena_c01_steering_decide`
 is not compiled or exported and the client link fails on the `observation.cpp` call — a build that
 somehow succeeds without it is not the validated build.
@@ -110,7 +117,7 @@ machine is building the validated code:
 
 | File | SHA-256 |
 | --- | --- |
-| `integration/bridge/src/observation.cpp` | `b7b5dc71dd16b9741227c32670319e26795c28749b57bae15a55256dd8d5a237` |
+| `integration/bridge/src/observation.cpp` | `3add0fae868f9dc4aa56b592f24b4ead32c1eef4598d9cbd965abfe834f063df` |
 | `integration/include/arena_observation.h` | `84b7a06ec42d199a857a1f8ff38caea5765536e53d7d471e3b561af7f3b72a45` |
 | `integration/include/c01_measurement_window.hpp` | `bdcf061c672355cdff0c30723e5e3209829facb8b8fceb17a3fef707a2942ebc` |
 | `integration/include/arena_engine_bridge.h` | `c235ff6eb9e72dc2e2bac9bda1c102a0075dd2363db912edf69dd685a70179ef` |
@@ -119,6 +126,9 @@ machine is building the validated code:
 | `integration/bridge/src/lib.rs` | `dc66f292714d494f22a743bb657759487164a67dccf25e5dbe40e574d89fbd62` |
 | `integration/bridge/src/route_provenance.rs` | `8e547d59fd2625cad2dca1264ce4f9578466dd535ca88ae129d2e9b57ac3a8ae` |
 | `integration/bridge/cpp_tests/c01_measurement_window_test.cpp` | `7d6f17b864435a2ed79f9aaab253300e6ac4105b5a8a05eca8b1c902d1b7d43e` |
+| `integration/include/c01_learned_seat.h` | `ec5e6da1ee7824e432f9bdc4cfa90799b716230c19a16f1d60dc1318627af438` |
+| `integration/bridge/cpp_tests/c01_learned_seat_test.cpp` | `4d9924c7890dd466b160d03a65077f3941a18eb51bf399276305533a4d425b47` |
+| `integration/bridge/cpp_tests/c01_learned_seat_link_test.cpp` | `27531ca94d7e19d555f5871b720abfe6d8d8734b387975114203248b5753ef89` |
 
 ```powershell
 Get-FileHash integration\bridge\src\observation.cpp, integration\include\c01_measurement_window.hpp -Algorithm SHA256
@@ -315,9 +325,9 @@ negative, regression) produced it.
 
 C01 native validation **passes** only if all of the following hold, each with the log above:
 
-1. All nine file hashes in section 1 match; rows 1-5 and row 9 are present with their patch hashes,
+1. All twelve file hashes in section 1 match; rows 1-5, row 9 and row 10 are present with their patch hashes,
    rows 1-5 applied in the section 1 order for the build; rows 6-8 are present and apply cleanly
-   (`git apply --check` for each), verified by those same nine file hashes rather than by a digest;
+   (`git apply --check` for each), verified by those same twelve file hashes rather than by a digest;
    row 9's reverse check against `upstream/armagetronad` reports `rc=0`.
 2. `cargo build ... --target i686-pc-windows-gnu --locked` succeeds with no warnings promoted to errors and no unresolved symbols at link.
 3. `build_windows.py` completes and `Retrocycles.exe` is produced; `objdump -t` shows `arena_c01_steering_decide`, `arena_c01_measurement_window_open`, `arena_c01_decisions_taken` and `arena_c01_turns_issued`.
@@ -337,10 +347,12 @@ Session-1 capture, and a passing preflight does not either.
 ## 8. Unattended validation script (2026-12-13 15:45 UTC, native check added 17:10 UTC)
 
 `integration/c01-windows-validation.ps1` chains sections 1-7 into one run: tool check, archive
-hash gate, fresh extraction, the eight root patches of the nine-patch flow with `git apply --check`
-before each apply, the row 9 native-integration reverse check, the nine file hashes of section 1,
-`cargo test -p retrocycles-arena-bridge --lib`, the `i686-pc-windows-gnu` release build, the C++
-window/gate test, `build_windows.py` with build provenance (executable SHA-256, source archive
+hash gate, fresh extraction, the eight root patches plus the row 9 learned-seat patch with
+`git apply --check` before each apply, the row 10 native-integration reverse check, the twelve file
+hashes of section 1, `cargo test -p retrocycles-arena-bridge --lib`, the capture test binaries
+(`capture_launcher`, `capture_attestation`, both feature-gated), the capture verifier CLI with its
+`--help` and empty-directory controls, the `i686-pc-windows-gnu` release build, the C++ window/gate
+test and the two learned-seat seam tests (fake ABI, then linked against the real staticlib), `build_windows.py` with build provenance (executable SHA-256, source archive
 SHA-256, UTC timestamp written to `exe-provenance.txt`), the bridge source inventory, the ABI symbol
 check, packaging with a hash-equality check against the built executable, the positive and negative
 controls of sections 5-6, and artifact preservation with per-file SHA-256s. It ends with a
@@ -371,7 +383,12 @@ Verification states for this script itself (2026-12-13, Linux workspace, no Wind
 | Row 9 reverse check on the archive's `upstream/armagetronad` | PASS | `git apply -R --ignore-whitespace --check` rc=0 |
 | Row 9 fail-closed controls | PASS | pristine `c8489cf5` rc=1; content-tampered copy rc=1 (`src/tron/gGame.cpp:2948`); whitespace-only tamper rc=0 — the documented cost of `--ignore-whitespace` |
 | Row 9 forward apply to pristine `c8489cf5` | PASS | `git apply --check` rc=0, apply rc=0; resulting content equals the archive's native tree (one warning: new blank line at EOF, produced by the archive's copy) |
-| Nine build-critical file hashes of section 1 on that extraction | PASS | all nine match this section's table, `sha256sum -c` rc=0 |
+| Twelve build-critical file hashes of section 1 on that extraction | PASS | all twelve match this section's table, `sha256sum -c` rc=0 (re-measured 2026-12-15 with the row 9 files) |
+| Row 9 patch on the eight-patch tree | PASS | `git apply --check` rc=0, apply rc=0; the four files it writes equal the authored files byte-for-byte after LF normalisation; `c01_learned_seat_test.cpp` compiles and passes in the applied tree |
+| Capture test binaries on this workspace | PASS | `cargo test -p retrocycles-arena-bridge --features c01-capture-launcher --test capture_launcher` → 33 passed, 0 failed, exit 0; `--features c01-capture-verify --test capture_attestation` → 57 passed, 0 failed, exit 0 (2026-12-15, Linux) |
+| Capture verifier CLI | PASS | builds with `--features c01-capture-verify` (without it cargo exits 101); `--help` exit 0; empty capture directory exit 3 with `verdict: INCOMPLETE` |
+| C++ learned-seat seam test (`c01_learned_seat_test.cpp`) | PASS | fake seat ABI; `g++ -std=c++11` and `-std=c++17`, `-Wall -Wextra -Werror`, run exit 0, "c01 learned seat tests passed" |
+| C++ learned-seat link test against the real bridge library | PASS | links `libretrocycles_arena_bridge.a` (Linux: `-lpthread -ldl -lm`), run exit 0: "c01 learned seat link test passed" — open/mode/stats/close and the fallback paths agree with the Rust seat |
 | `cargo fmt --all -- --check` | PASS | rc=0, rustfmt 1.11.0-stable |
 | `cargo test -p retrocycles-arena-bridge --lib` on that extraction | PASS | 514 passed, 0 failed, 27 ignored (`TMPDIR=/dev/shm`); the same suite under `TMPDIR=/tmp` fails 2 `dataset::cli` migration tests on this workspace's 9p `/tmp` mount — also failing on the pristine unpatched source, so environmental, not a patch regression |
 | C++ window/gate test (`c01_measurement_window_test.cpp`) | PASS | `g++ -std=c++11 -Wall -Wextra -Werror`, run exit 0, "c01 measurement window tests passed" |
@@ -382,7 +399,7 @@ Verification states for this script itself (2026-12-13, Linux workspace, no Wind
 
 Every NOT TESTED row is exactly what running the script on the Windows machine settles.
 
-## 9. Nine-patch flow verification (2026-12-13 17:20 UTC)
+## 9. Patch flow verification (nine-patch flow 2026-12-13, row 9 learned-seat patch 2026-12-15 UTC)
 
 The flow above replaced the earlier eight-patch flow on 2026-12-13 after the native integration was
 reconstructed. What changed:
@@ -400,6 +417,17 @@ reconstructed. What changed:
 - The script (22,191 bytes, SHA-256
   `474da28309dc6b81e2263bc747d9541958c210d0a6d2f4d497337ab75c454032`, 382 lines) verifies the
   archived native state by reverse check and records it as the ninth patch, failing closed.
+
+Row 9, `integration/patches/c01-learned-seat-seam.patch` (44,836 bytes, SHA-256
+`9fe1bdd3f5ace5080e7c21357951d67936728e9a75c7d4d370b7e4c415e074fc`, 4 files, +991/-5), is new on
+2026-12-15 and ships in this repository rather than in the transfer set. It wires the learned seat
+into the client steering seam: `arena_c01::SeatWindow` in `integration/include/c01_learned_seat.h`
+(open once per capture window, decide per frame, close on session reset, runtime mode switch,
+fallback and fault accounting), the call site in `observation.cpp` that lets only a decision the
+seat reports as the policy's steer the cycle, `RETROCYCLES_ARENA_SEAT_MODE` (planner/learned/auto,
+auto by default) and the capture accessors the verifier reads. It also adds the two native tests
+above. It applies to the eight-patch tree, and the `observation.cpp` hash in section 1 changes with
+it — the old value `b7b5dc71…` belongs to the eight-patch tree.
 
 Evidence recorded on this workspace for that flow is the table at the end of section 8. Everything
 it marks NOT TESTED still needs the Windows machine; nothing in this document is a claim that a

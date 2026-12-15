@@ -1287,4 +1287,90 @@ compile-time feature flag the phase-1 plan proposed, and why: a build flag
 cannot be exercised by the tests that matter (switching mode between decisions
 in one process, and falling back while the game runs).
 
+## 2026-12-15 — Composite checkpoint selection, seat gameplay validation, Windows gate
+
+### Composite selection (validation only)
+
+`select_composite.py` re-scored **every** candidate checkpoint of all six retained
+runs — 54 checkpoints, cycles 2-5, seeds 8001-8010, planner opponents, 216
+episodes-worth of batches — with a composite declared before it ran:
+
+    score = 0.40·mean_c(win) + 0.20·mean_c(steps)/136.325
+          + 0.20·mean_c(territory)/202.8 + 0.20·(1 − std across seeds of win fraction)
+
+The two normalizers are the maxima of those means over all candidates.
+
+| run | chosen | score | win | steps | territory | consistency |
+|---|---|---|---|---|---|---|
+| 42 | 150k | 0.7891 | 0.725 | 131.2 | 135.4 | 0.865 |
+| 77 | 100k | 0.7079 | 0.600 | 125.4 | 125.7 | 0.800 |
+| **101** | **300k** | **0.9124** | **0.875** | **133.6** | **202.8** | 0.832 |
+| 202 | 400k | 0.8726 | 0.800 | 134.8 | 187.4 | 0.850 |
+| 303 | final | 0.7102 | 0.525 | 128.9 | 148.1 | 0.825 |
+| 404 (varied) | 250k | 0.8703 | 0.825 | 132.3 | 171.5 | 0.885 |
+
+All six per-run winners coincide with the checkpoints the earlier duel-based
+re-rank chose, so two independent selection rules agree on what each run's best
+checkpoint is. Ordering by composite: 101 > 202 > 404 > 42 > 303 > 77. The
+retained model is run **101, `rl-model_300000_steps.zip`**, exported to
+`artifacts/selected-seed101-300k-rcw1.bin` (48,672 bytes, 121→64→3).
+
+### Seat gameplay validation with the retained checkpoint
+
+`phase3_seat_validation.py` drives the selected model through the **Rust seat**
+(the path a game host holds), not the Python predictor, on an integration block
+9401-9405 that no training or selection stage has touched. It is integration
+evidence, not a test-set score: nothing is chosen from it.
+
+| cycles | wins | steps | territory | p50 latency | worst p95 |
+|---|---|---|---|---|---|
+| 2 | 5/5 | 130.6 | 210 | 74.2 µs | 120.1 µs |
+| 3 | 4/5 | 133.2 | 199 | 76.4 µs | 123.5 µs |
+| 4 | 5/5 | 130.2 | 169 | 79.9 µs | 158.8 µs |
+| 5 | 3/5 | 133.8 | 184 | 92.4 µs | 202.6 µs |
+
+Planner mode on the same seeds reproduces the planner policy's own turns
+decision for decision at all four counts (**8/8 identical**, 115-122 decisions
+each), so the fallback path is the deterministic planner and nothing else.
+
+Disable/restore inside one live episode, learned → planner → learned, at each
+count (5 cycles shown): 151 decisions made, seat counters `learned 121`,
+`planner 30`, `encode_failures 0`, `inference_failures 0`, `load_failures 0`,
+`last_fallback none`, final mode `learned`. After restoring, all 91 decisions
+of the restored phase equal the learned reference's decisions; the episode
+finishes with a win.
+
+### Defect found by that validation and fixed
+
+Planner mode recorded `last_fallback = LoadFailed` ("model unavailable") for
+every decision it took, because `decide` reached the planner through the
+fallback path. An operator reading the stats of a healthy planner-mode seat saw
+a failure that never happened. `integration/bridge/src/learned_seat.rs` now
+splits the planner body into `planned` (mode by configuration: counts in
+`planner`, leaves `last_fallback` alone) and `fallback` (a real downgrade:
+records the reason). A new test,
+`planner_mode_is_the_policy_not_a_fallback`, pins both halves: planner mode
+reports `last_fallback None` with zero load failures, while `auto` with no
+usable weights still reports `LoadFailed`. The seat suite is 18 tests.
+
+### Windows validation gate
+
+`c01-windows-validation.ps1` required `test result: ok` from the bridge lib
+suite, which carries 19 documented baseline failures, so the gate could never
+pass and aborted validation at step 4. The gate is now regression-based against
+a committed list, `integration/rust-lib-known-failures.txt`, measured at the
+published baseline head `5655ec7` in a clean worktree (535 tests, 489 passed,
+19 failed, 27 ignored) and confirmed identical at the current head (548 tests,
+502 passed, 19 failed). Any failure not in the list, or an unparsable summary
+line, fails the run; a run whose failures are all known passes and records the
+counts. Nothing is suppressed: every failing test stays in the log.
+
+Windows execution itself still has not happened; every number in this entry is
+from Linux.
+
+Artifacts: `artifacts/composite-selection.json` (per-checkpoint scores and raw
+episodes), `artifacts/phase3-gameplay-seat-validation.json` (episodes, planner
+parity, switch records), `artifacts/selected-seed101-300k-rcw1.bin`.
+
+
 

@@ -288,6 +288,9 @@ impl Seat {
                 }
             }
         }
+        if self.mode == Mode::Planner {
+            return self.planned(observation, players, simulation_time);
+        }
         self.fallback(observation, players, simulation_time, Fallback::LoadFailed)
     }
 
@@ -300,6 +303,28 @@ impl Seat {
     ) -> Decision {
         self.stats.planner += 1;
         self.stats.last_fallback = Some(reason);
+        self.planner_decision(observation, players, simulation_time, Some(reason))
+    }
+
+    /// Planner mode chosen by configuration: it is the policy, not a fallback,
+    /// so it counts in `planner` but leaves `last_fallback` alone.
+    fn planned(
+        &mut self,
+        observation: &ArenaObservation,
+        players: &[ArenaPlayerState],
+        simulation_time: f64,
+    ) -> Decision {
+        self.stats.planner += 1;
+        self.planner_decision(observation, players, simulation_time, None)
+    }
+
+    fn planner_decision(
+        &mut self,
+        observation: &ArenaObservation,
+        players: &[ArenaPlayerState],
+        simulation_time: f64,
+        reason: Option<Fallback>,
+    ) -> Decision {
         let Some(local) = Self::local(players) else {
             self.previous_turn = 0;
             return Decision {
@@ -330,7 +355,7 @@ impl Seat {
             turn: decision.turn,
             source: Source::Planner,
             action: None,
-            fallback: Some(reason),
+            fallback: reason,
             next_decision_time: decision.next_decision_time,
         }
     }
@@ -745,6 +770,31 @@ mod tests {
             hostless.decide(&observation, &walls, &players, 0.5).source,
             Source::Planner
         );
+    }
+
+    #[test]
+    fn planner_mode_is_the_policy_not_a_fallback() {
+        // Deliberate planner mode must not report a failed downgrade: an operator
+        // reading the stats should see "planner by configuration, nothing failed".
+        let mut seat = Seat::open(Some(BLOB), Mode::Planner).expect("opens");
+        let (observation, walls, players) = frame();
+        for step in 0..3 {
+            let decision = seat.decide(&observation, &walls, &players, 0.5 + f64::from(step));
+            assert_eq!(decision.source, Source::Planner);
+            assert_eq!(decision.fallback, None);
+        }
+        let stats = seat.stats();
+        assert_eq!(stats.planner, 3);
+        assert_eq!(stats.learned, 0);
+        assert_eq!(stats.last_fallback, None);
+        assert_eq!(stats.load_failures, 0);
+
+        // Auto mode with no usable weights is a real fallback and still says so.
+        let mut hostless = Seat::open(None, Mode::Auto).expect("opens");
+        let decision = hostless.decide(&observation, &walls, &players, 0.5);
+        assert_eq!(decision.source, Source::Planner);
+        assert_eq!(decision.fallback, Some(Fallback::LoadFailed));
+        assert_eq!(hostless.stats().last_fallback, Some(Fallback::LoadFailed));
     }
 
     #[test]

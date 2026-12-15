@@ -192,7 +192,7 @@ try {
         'integration/include/c01_learned_seat.h'                  = '82318f44e89168766489c053147399acd04e3cec57c106c518e1543ce354252f'
         'integration/bridge/src/c01_steering.rs'                  = '1dbe4a444c8a9b2a4ce5d328a92a809824ac3fffeaf0b3bf89660dd7c91e3809'
         'integration/bridge/src/lib.rs'                           = 'b0afed373b3a39d3026eca5ec82402995915e8c467b07d65cef81ba3781ff776'
-        'integration/bridge/src/route_provenance.rs'              = '265344ddae10303425543a937a8431c2fec282706199e848113f52d1d280dfef'
+        'integration/bridge/src/route_provenance.rs'              = '589cd29f1a913835a87d544e7bcbcd57d7359121e50d40a0cb13c15568bbcefb'
         'integration/bridge/cpp_tests/c01_measurement_window_test.cpp' = '7d6f17b864435a2ed79f9aaab253300e6ac4105b5a8a05eca8b1c902d1b7d43e'
         'integration/bridge/cpp_tests/c01_learned_seat_test.cpp'  = '4d9924c7890dd466b160d03a65077f3941a18eb51bf399276305533a4d425b47'
         'integration/bridge/cpp_tests/c01_learned_seat_link_test.cpp' = '27531ca94d7e19d555f5871b720abfe6d8d8734b387975114203248b5753ef89'

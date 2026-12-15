@@ -74,7 +74,7 @@ impl CaptureStart {
             .map(|path| {
                 (
                     hash_file(path).ok(),
-                    pe_machine(path).unwrap_or("unknown".into()),
+                    executable_machine(path).unwrap_or("unknown".into()),
                 )
             })
             .unwrap_or((None, "unknown".into()));
@@ -174,11 +174,25 @@ fn hash_file(path: &Path) -> io::Result<String> {
     Ok(hex(&hasher.finalize()))
 }
 
-fn pe_machine(path: &Path) -> io::Result<String> {
+/// Reads the machine architecture from an executable's header. Supports PE
+/// images (Windows) and ELF images (Linux); other formats are an error so the
+/// capture stays explicitly unverified instead of silently trusted.
+fn executable_machine(path: &Path) -> io::Result<String> {
     use std::io::{Seek, SeekFrom};
     let mut file = File::open(path)?;
     let mut header = [0_u8; 64];
     file.read_exact(&mut header)?;
+    if &header[..4] == b"\x7fELF" {
+        let machine = u16::from_le_bytes(header[18..20].try_into().expect("fixed header slice"));
+        return Ok(match machine {
+            0x0003 => "i386",
+            0x0028 => "arm",
+            0x003e => "amd64",
+            0x00b7 => "arm64",
+            _ => "unknown",
+        }
+        .into());
+    }
     if &header[..2] != b"MZ" {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

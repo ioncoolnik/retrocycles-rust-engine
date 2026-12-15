@@ -3,24 +3,20 @@
 # (worktree run: 535 tests, 489 passed, 19 failed, 27 ignored, 2026-12-15)
 # and confirmed identical at 1f70909 (547 tests, 501 passed, 19 failed).
 # The c01-windows-validation.ps1 cargo-test gate treats any failure NOT in
-# this list as a regression and fails the run. These failures predate the
-# ML/bridge work and belong to the dataset/provenance/route modules.
+# this list as a regression and fails the run.
+#
+# FIXED at 2ce9e342 + the ELF executable_machine fix (route_provenance.rs):
+# all 19 entries below now pass on Linux (548 tests, 521 passed, 0 failed,
+# 27 ignored, TMPDIR=/dev/shm, 2026-12-15). Root cause: pe_machine() only
+# parsed PE (Windows) images, so on Linux every capture's provenance was
+# marked unavailable and degraded to DeclaredIncomplete. executable_machine()
+# now parses ELF headers too. The 17 route/provenance/transition entries are
+# removed from the baseline because they are fixed, not tolerated.
+#
+# The two dataset::cli::tests::migrate_* tests pass with TMPDIR=/dev/shm;
+# they only fail on this box's 9p /tmp mount (copy_file_range), not in code.
+# They are kept here so a Windows gate run is not failed by an environment
+# quirk that does not reproduce on real hardware. Treat a migrate_* failure
+# on Windows as a genuine regression to investigate.
 dataset::cli::tests::migrate_copies_valid_current_dataset_without_changing_source
 dataset::cli::tests::migration_publication_race_does_not_replace_new_empty_destination
-route_provenance::tests::provenance_sidecar_validates_and_binds_manifest_rows_and_session
-route_record::tests::additive_ffi_shutdown_is_idempotent_until_destroyed
-route_record::tests::e2e_tests::e2e_legacy_capture_without_provenance_is_readable_but_unverified
-route_record::tests::e2e_tests::e2e_successful_capture_full_lifecycle_fully_verified
-route_record::tests::e2e_tests::e2e_successful_capture_via_ffi_shutdown_destroy_pair
-route_record::tests::e2e_tests::persisted_missing_local_is_integrity_verified_but_not_route_complete
-route_record::tests::empty_queued_active_flush_and_repeated_shutdown_are_deterministic
-route_record::tests::exact_copy_integrity_determinism_and_clean_shutdown
-route_record::tests::legacy_capture_without_provenance_is_readable_but_unverified
-route_record::tests::maximum_capacity_and_malformed_inputs
-route_record::tests::provenance_valid_capture_is_fully_verified_and_reproducible
-route_record::tests::repeated_shutdown_keeps_provenance_identical
-route_record::tests::route_record_capacity_window_boundaries_conserve_and_read_back
-route_record::tests::shutdown_waits_for_worker_and_drains_records_already_queued
-route_record::tests::startup_and_shutdown_report_failures_never_validate_as_clean
-route_record::tests::successful_batch_sizes_preserve_accounting_and_chunk_boundaries
-transition_link_recorder::tests::complete_route_and_outcome_without_causal_reference_remain_unlinked

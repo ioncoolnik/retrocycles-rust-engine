@@ -830,3 +830,73 @@ the training range and is not a general multi-opponent agent.
 **Coverage.** `test_variadic_training_env_samples_opponent_counts` resets the
 variadic env 30 times and requires all three counts to appear with a stable
 97-dimension observation; the full ML suite is 33 passing tests.
+
+## Opponent vision, competitive training and the planner duel (2026-12-15)
+
+**Published:** `handoff/claude-5.5-20261214` at `907cc6e9f314e30042fa73fbadf19e4741693fdc`
+(tree `513d155a2413bc4f9ecf2fa9110a7a564b80cac2`, local commit `c84bb3b`). `main`
+untouched. No Rust source changed in this milestone.
+
+**Observation change.** `encode_observation(observation, opponent_slots)` appends six
+features per slot, read from the nearest live opponent (relative position, heading,
+speed, wall distance, age). A four-slot observation is 97 + 4 × 6 = 121 values; the
+97-value core is byte-identical with and without slots, which
+`test_encode_observation_slots_keep_core` pins.
+
+**Training.** Two independent seeds, 400 000 steps each, `MlpPolicy` `[64, 64]`,
+reward +0.01/step survival (cap 400), −1.0 death, +0.5 win; opponent seats drawn from
+the competitive mix (`avoider`, `circler`, `random`), cycle count sampled uniformly in
+`[2, 5]` per episode, four opponent feature slots, simulator SHA-256 `1d1f6090…`,
+wall 807.4 s (seed 42) and 806.2 s (seed 77), both recorded against commit `90f0195`.
+
+**Planner duel.** `evaluate_policies.py --duel` seats the Rust planner in every other
+position, so the two policies actually meet; a win is "this cycle survived while every
+planner cycle died". Five held-out seeds (9001–9005) per count:
+
+| cycles | random | planner | learned (seed 42) | learned (seed 77) |
+| --- | --- | --- | --- | --- |
+| 2 | 40 % | 40 % | **100 %** | 40 % |
+| 3 | 40 % | 40 % | **60 %** | 40 % |
+| 4 | 20 % | 20 % | **100 %** | 40 % |
+| 5 | 20 % | 20 % | 20 % | 40 % |
+
+Seed 42 also beats the planner on the continuous measures at every count: mean
+territory 173 / 115 / 161 / 106 cells against the planner's 69 / 92 / 62 / 86, and mean
+reward +1.80 / +1.21 / +1.78 / +0.66 against +0.74 / +0.74 / +0.48 / +0.55. Mean win
+rate over the four counts is 70 % against 30 %, and seed 42 is the retained checkpoint.
+Seed 77 averages 40 % against the planner's 30 % — parity, not an improvement, and it
+is not the checkpoint kept.
+
+**Reproducibility.** The seed 42 duel was rerun from the committed checkpoint on the
+final tree. All 60 episodes (four counts × five seeds × three policies) reproduced
+every deterministic field — steps, reward, outcome, final time, territory, survivors,
+eliminated — with zero mismatches against the committed report. Only decision latency
+moved (250–295 µs against the recorded 224–265 µs), as expected from machine load.
+
+**Opponent prediction (separate component).** Eight features, five decision steps
+ahead, 6 746 samples from 24 competitive episodes: mean absolute error 8.30 world
+units against 17.43 for a constant-velocity predictor, a 52.4 % reduction. The event
+classifier reaches AUC 0.975 and 94.7 % accuracy on 1 444 samples from 12 unseen
+episodes whose base rate is 8.3 %.
+
+**Hybrid planner + learned tactical scorer.** The scorer may override the planner only
+when its own probability clears a floor and a margin. A 16-setting grid
+(floor 0.0–0.5 × margin 0.001–0.2) was swept on validation seeds 7201–7203, 725
+decisions per setting: every setting lands on the same +0.17 steps of survival
+(120.83 against 120.67) and no win-rate change, with 6–28 overrides per setting, and
+the tie-break keeps the first row (floor 0.0, margin 0.001). On the shared-episode
+matches the hybrid is indistinguishable from the planner — identical steps, territory
+and reward at 2–4 cycles, +0.2 steps and +0.8 territory at 5 — while costing 3 448–4 373
+µs per decision against the planner's 12.9–15.7 µs. The hybrid is recorded as a
+measured non-improvement, not as the chosen policy.
+
+**What these numbers do not show.** In the shared-episode comparison at five cycles
+every policy, the planner included, dies in every episode and wins none; that
+configuration says nothing about relative skill and is not the reported metric. The
+learned policy is not uniformly strong: 60 % at three cycles and 20 % at five, where it
+only matches the planner. No claim is made of a general multi-opponent agent.
+
+**Checks.** `pytest test_native_sim.py test_arena_env.py test_rl_pipeline.py
+test_opponents.py` → 42 passed against the rebuilt `libc01sim.so`. The Rust library
+suite is unchanged by this milestone at 484 passed / 19 pre-existing failures, the same
+failure set as the baseline worktree.

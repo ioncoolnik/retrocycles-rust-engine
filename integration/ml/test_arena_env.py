@@ -92,3 +92,52 @@ def test_env_contract_with_fixture_backend():
     with pytest.raises(ValueError, match="invalid action"):
         env.step(3)
     env.close()
+
+
+def test_encode_observation_opponent_slots():
+    fixture = FixtureBackend()
+    mapping, _info = fixture.reset(seed=11)
+    base = arena_env.encode_observation(mapping)
+    with_slots = arena_env.encode_observation(mapping, 4)
+    assert with_slots.shape == (
+        arena_env.OBSERVATION_DIM + 4 * arena_env.OPPONENT_FEATURES,
+    )
+    assert np.array_equal(base, with_slots[: arena_env.OBSERVATION_DIM]), (
+        "the 97-value ABI core must not change when slots are appended"
+    )
+    assert np.isfinite(with_slots).all()
+
+    # Distances ordered nearest first within the slot block.
+    distances = with_slots[arena_env.OBSERVATION_DIM :: arena_env.OPPONENT_FEATURES]
+    filled = [d for d in distances if d > 0.0]
+    assert filled == sorted(filled), f"slots not nearest-first: {filled}"
+    for value in with_slots[arena_env.OBSERVATION_DIM :]:
+        assert -1.0 <= value <= 1.0
+
+    # Fewer opponents than slots: trailing slots are zero-padded.
+    few = arena_env.encode_observation(mapping, 8)
+    assert few.shape == (arena_env.OBSERVATION_DIM + 8 * arena_env.OPPONENT_FEATURES,)
+    assert few[arena_env.OBSERVATION_DIM + 4 * arena_env.OPPONENT_FEATURES :].sum() == 0.0
+
+    # Negative slots are rejected; a 0-slot env keeps the ABI encoding.
+    env = arena_env.ArenaCyclesEnv(fixture, opponent_slots=2)
+    assert env.observation_space.shape == (
+        arena_env.OBSERVATION_DIM + 2 * arena_env.OPPONENT_FEATURES,
+    )
+    observation, _info = env.reset(seed=11)
+    assert env.observation_space.contains(observation)
+    env.close()
+    with pytest.raises(ValueError, match="opponent_slots"):
+        arena_env.ArenaCyclesEnv(FixtureBackend(), opponent_slots=-1)
+
+
+def test_encode_observation_slots_keep_core():
+    """The 97-value ABI core must be identical with and without slots."""
+    backend = FixtureBackend()
+    mapping, _info = backend.reset(seed=3)
+    base = arena_env.encode_observation(mapping)
+    for slots in (1, 2, 4, 8):
+        with_slots = arena_env.encode_observation(mapping, slots)
+        assert np.array_equal(
+            base, with_slots[: arena_env.OBSERVATION_DIM]
+        ), f"core changed with {slots} slots"

@@ -35,6 +35,14 @@ NEAREST_SEGMENTS = 16
 SEGMENT_FEATURES = 5
 _HEADER_FEATURES = 17
 
+#: Optional per-opponent cycle features appended after the 97 ABI values. The
+#: ABI segment block carries walls and trails but never the other cycles
+#: themselves, so a policy trained without them cannot see an opponent until it
+#: has already laid a trail. Slots are filled with the nearest opponents first
+#: and zero-padded; the 97-value core is untouched.
+OPPONENT_SLOTS = 4
+OPPONENT_FEATURES = 6
+
 #: Scale used to normalise positions and distances. The native arena coordinate
 #: space is not fixed, so values are divided by this and clipped to [-1, 1].
 POSITION_SCALE = 200.0
@@ -78,13 +86,22 @@ def _player(observation: Mapping[str, Any], local: bool = True) -> Mapping[str, 
     return None
 
 
-def encode_observation(observation: Mapping[str, Any]) -> np.ndarray:
+def encode_observation(
+    observation: Mapping[str, Any], opponent_slots: int = 0
+) -> np.ndarray:
     """Encode an ABI-v2 observation into the fixed 97-value vector.
 
     Layout: bounds (4), local cycle state (7), game state (6),
     then ``NEAREST_SEGMENTS`` nearest wall/trail segments (5 values each:
     normalised distance, sin and cos of bearing in the cycle frame, normalised
     height, and whether the segment is a player trail).
+
+    With ``opponent_slots > 0`` the vector grows by that many ×
+    :data:`OPPONENT_FEATURES` values: normalised distance, relative position
+    (forward, lateral) and unit heading of each opponent in the cycle frame, and
+    its normalised speed, nearest opponents first, zero-padded when fewer
+    opponents exist. Dead seats keep their slot zeroed so the layout stays
+    fixed. The first 97 values are identical either way.
     """
     if int(observation.get("abi_version", 0)) != 2:
         raise ValueError("unsupported observation ABI version")
@@ -160,8 +177,54 @@ def encode_observation(observation: Mapping[str, Any]) -> np.ndarray:
     missing = NEAREST_SEGMENTS - min(len(segments), NEAREST_SEGMENTS)
     features.extend([0.0] * (missing * SEGMENT_FEATURES))
 
+    if opponent_slots > 0:
+        others = []
+        for player in observation.get("players", ()):
+            if player is local or bool(int(player.get("flags", 0)) & 0x8):
+                continue
+            alive = bool(int(player.get("flags", 0)) & 0x1)
+            odx = float(player["direction"]["x"])
+            ody = float(player["direction"]["y"])
+            oheading = float(np.hypot(odx, ody))
+            if not alive or oheading <= 0.0:
+                # Dead or degenerate seats keep their slot in the layout.
+                others.append((np.inf, 0.0, 0.0, 0.0, 0.0, 0.0))
+                continue
+            rx = float(player["position"]["x"]) - px
+            ry = float(player["position"]["y"]) - py
+            dist = float(np.hypot(rx, ry))
+            norm = dist if dist > 0.0 else 1.0
+            others.append(
+                (
+                    dist,
+                    rx * dx / norm + ry * dy / norm,   # forward
+                    rx * -dy / norm + ry * dx / norm,  # lateral
+                    odx / oheading,
+                    ody / oheading,
+                    float(player.get("speed", 0.0)) / SPEED_SCALE,
+                )
+            )
+        others.sort(key=lambda other: other[0])
+        for slot in range(opponent_slots):
+            if slot < len(others):
+                dist, forward, lateral, odx, ody, ospeed = others[slot]
+                dist_feat = dist / POSITION_SCALE if np.isfinite(dist) else 1.0
+                features.extend(
+                    (
+                        _clip(dist_feat),
+                        _clip(forward),
+                        _clip(lateral),
+                        _clip(odx),
+                        _clip(ody),
+                        _clip(ospeed),
+                    )
+                )
+            else:
+                features.extend([0.0] * OPPONENT_FEATURES)
+
     vector = np.asarray(features, dtype=np.float32)
-    if vector.shape != (OBSERVATION_DIM,):
+    expected = OBSERVATION_DIM + opponent_slots * OPPONENT_FEATURES
+    if vector.shape != (expected,):
         raise ValueError(f"encoded observation has shape {vector.shape}")
     return vector
 
@@ -183,17 +246,28 @@ class ArenaCyclesEnv(gym.Env):
 
     metadata = {"render_modes": []}
 
-    def __init__(self, backend: ArenaBackend | None, config: EnvConfig | None = None):
+    def __init__(
+        self,
+        backend: ArenaBackend | None,
+        config: EnvConfig | None = None,
+        opponent_slots: int = 0,
+    ):
         if backend is None:
             raise ValueError(
                 "ArenaCyclesEnv requires a simulator backend; none is bundled "
                 "because the deterministic native step API does not exist yet "
                 "(see integration/headless/README.md)"
             )
+        if opponent_slots < 0:
+            raise ValueError(f"opponent_slots must be >= 0, got {opponent_slots}")
         self._backend = backend
         self._config = config or EnvConfig()
+        self._opponent_slots = int(opponent_slots)
         self.observation_space = gym.spaces.Box(
-            low=-1.0, high=1.0, shape=(OBSERVATION_DIM,), dtype=np.float32
+            low=-1.0,
+            high=1.0,
+            shape=(OBSERVATION_DIM + self._opponent_slots * OPPONENT_FEATURES,),
+            dtype=np.float32,
         )
         self.action_space = gym.spaces.Discrete(len(ACTION_TO_TURN))
         self._steps = 0
@@ -202,7 +276,7 @@ class ArenaCyclesEnv(gym.Env):
         super().reset(seed=seed)
         observation, info = self._backend.reset(seed=seed)
         self._steps = 0
-        return encode_observation(observation), dict(info)
+        return encode_observation(observation, self._opponent_slots), dict(info)
 
     def step(self, action):
         index = int(action)
@@ -215,7 +289,13 @@ class ArenaCyclesEnv(gym.Env):
         self._steps += 1
         if self._steps >= self._config.max_decision_steps:
             truncated = True
-        return encode_observation(observation), float(reward), bool(terminated), bool(truncated), dict(info)
+        return (
+            encode_observation(observation, self._opponent_slots),
+            float(reward),
+            bool(terminated),
+            bool(truncated),
+            dict(info),
+        )
 
     def close(self):
         self._backend.close()

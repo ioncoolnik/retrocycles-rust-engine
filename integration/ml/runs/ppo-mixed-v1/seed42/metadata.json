@@ -1,0 +1,58 @@
+{
+  "algorithm": "PPO",
+  "policy": "MlpPolicy",
+  "net_arch": [
+    64,
+    64
+  ],
+  "total_steps": 400000,
+  "seed": 42,
+  "cycles": 2,
+  "cycles_max": 5,
+  "cycles_sampling": "uniform[2,5] per episode",
+  "opponents": "mixed",
+  "opponent_styles": [
+    "avoider",
+    "circler",
+    "avoider",
+    "random",
+    "avoider",
+    "circler"
+  ],
+  "reward": {
+    "survival": 0.01,
+    "survival_cap_steps": 400,
+    "death": -1.0,
+    "win": 0.5
+  },
+  "hyperparameters": {
+    "n_steps": 2048,
+    "batch_size": 256,
+    "learning_rate": 0.0003
+  },
+  "resumed_from": null,
+  "simulator": {
+    "library": "/tmp/rc05/build/headless/libc01sim.so",
+    "sha256": "1d1f609066f1f4d86a08c1f214f6303179c26c3d352b588451003cbb2bb48db9"
+  },
+  "git_commit": "90f019559a29031ffedf8c7cbf14a9d6f8449237",
+  "eval_seeds": [
+    9001,
+    9002,
+    9003,
+    9004,
+    9005
+  ],
+  "eval_reports": {
+    "2": "eval/eval-report.json",
+    "3": "eval/eval-report-cycles3.json",
+    "4": "eval/eval-report-cycles4.json",
+    "5": "eval/eval-report-cycles5.json"
+  },
+  "started_utc": "2026-12-15T06:07:56Z",
+  "wall_seconds": 551.8,
+  "python": "3.11.2",
+  "numpy": "1.26.4",
+  "torch": "2.5.1+cu124",
+  "stable_baselines3": "2.4.0"
+}

@@ -47,6 +47,7 @@
 #include "eWall.h"
 #include "nNetwork.h"
 
+#include "eRectangle.h"
 #include "gArena.h"
 #include "gAICharacter.h"
 #include "gCycle.h"
@@ -62,6 +63,12 @@
 void init_game_objects(eGrid *grid);
 void exit_game_objects(eGrid *grid);
 void exit_game_grid(eGrid *grid);
+
+/* The arena object the map parser fills with spawn points (gGame.cpp defines it
+ * at file scope; no header declares it, so the simulator does). It must stay at
+ * global scope: inside the anonymous namespace below it would get internal
+ * linkage and fail to link against the engine's definition. */
+extern gArena Arena;
 
 namespace {
 
@@ -423,6 +430,49 @@ void destroy_episode(c01_sim_handle *handle)
     }
 }
 
+/* An episode seats its own cycles. The map ships one spawn point per side, so a
+ * fifth cycle had to share a point: it spawned 35 units from a neighbour and
+ * every steering policy — the Rust planner and the learned one alike — died
+ * there within ~110 decision steps, identically for every seed, while the same
+ * policy survived 170+ steps on the four-seat counts. That is a seating defect,
+ * not a policy result, so the seats are rebuilt here instead of taken from the
+ * map.
+ *
+ * Seats sit evenly spaced on a ring that keeps the map's clearance from the
+ * rim, and each faces inward with a heading offset drawn from the same
+ * distribution for every seat, so no seat is systematically better than
+ * another. The offset keeps the paths from meeting at the centre, which would
+ * annihilate every cycle at the same instant. */
+void seat_ring(uint32_t n, uint64_t seed)
+{
+    eRectangle const &bounds = eWallRim::GetBounds();
+    eCoord const centre = bounds.GetPoint(eCoord(.5f, .5f));
+
+    Arena.RemoveAllSpawn();
+
+    std::mt19937_64 rng(seed * 0x9e3779b97f4a7c15ull + uint64_t(n));
+    std::uniform_real_distribution<double> jitter(-75.0, 75.0);
+    double const base = 2.0 * 3.14159265358979323846 * double(seed % n) / double(n);
+
+    for (uint32_t i = 0; i < n; ++i) {
+        double const angle = base + 2.0 * 3.14159265358979323846 * double(i) / double(n);
+        /* .30 of the arena extent is the clearance the map's own seats keep. */
+        float const ring = .30f;
+        eCoord const loc = bounds.GetPoint(eCoord(
+            .5f + ring * float(std::cos(angle)),
+            .5f + ring * float(std::sin(angle))));
+        double const heading =
+            angle + 3.14159265358979323846 + jitter(rng) * 3.14159265358979323846 / 180.0;
+        eCoord const dir(float(std::cos(heading)), float(std::sin(heading)));
+        Arena.NewSpawnPoint(loc, dir);
+    }
+
+    /* Seats are already spread by the ring; the engine's own rotation is left at
+     * zero so a seat is decided by the shuffle in spawn_cycles, not by a second
+     * offset on top of it. */
+    Arena.SetSpawnPointRotation(0);
+}
+
 bool spawn_cycles(c01_sim_handle *handle, std::string &error)
 {
     gGame *game = sg_CurrentGame();
@@ -519,9 +569,9 @@ bool start_episode(c01_sim_handle *handle, uint64_t seed, std::string &error)
      * genuine degree of freedom the episode has. */
     game->SetupGrid();
 
-    /* Seat the players from the seed: the arena has one spawn point per side and
-     * the rotation decides which of them the first cycle takes. */
-    game->SetSpawnPointRotation((int)(seed % 4));
+    /* Seat the cycles from the seed: see seat_ring for why the map's four spawn
+     * points cannot seat a fifth cycle. */
+    seat_ring(handle->config.cycle_count, seed);
 
     if (!spawn_cycles(handle, error)) {
         destroy_episode(handle);

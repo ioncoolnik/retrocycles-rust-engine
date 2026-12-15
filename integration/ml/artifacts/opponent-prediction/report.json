@@ -1,0 +1,41 @@
+{
+  "task": "predict an opponent's position 5 decision steps ahead",
+  "features": 8,
+  "train": {
+    "episodes": 24,
+    "samples": 6819,
+    "horizon_steps": 5,
+    "train_samples": 6819,
+    "train_mae": 4.3221,
+    "loss": 0.009146,
+    "constant_velocity": {
+      "mae_units": 17.9082,
+      "median_units": 15.9107,
+      "within_5_units": 0.0795,
+      "within_10_units": 0.116
+    }
+  },
+  "test": {
+    "episodes": 12,
+    "samples": 3248,
+    "horizon_steps": 5,
+    "seeds": [
+      8001,
+      8002,
+      8003
+    ],
+    "learned": {
+      "mae_units": 9.3267,
+      "median_units": 8.6127,
+      "within_5_units": 0.2842,
+      "within_10_units": 0.5998
+    },
+    "constant_velocity": {
+      "mae_units": 16.4857,
+      "median_units": 15.6431,
+      "within_5_units": 0.1232,
+      "within_10_units": 0.1583
+    },
+    "mae_improvement": 0.4343
+  }
+}

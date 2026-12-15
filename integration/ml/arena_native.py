@@ -20,6 +20,8 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from opponents import OpponentSet
+
 C01_SIM_ABI_VERSION = 1
 C01_SIM_MAX_CYCLES = 8
 C01_SIM_MAX_WALLS = 2048
@@ -374,18 +376,33 @@ class NativeBackend:
     SURVIVAL_REWARD = 0.01
     DEATH_PENALTY = -1.0
     WIN_BONUS = 0.5
+    #: Dense survival reward stops accruing after this many decision steps.
+    #: Without the cap a time-out (3000 steps, +30) pays 60 times a win (+0.5),
+    #: so with opponents that can actually be outlived the learner's best move is
+    #: to circle and never fight. The cap leaves the win the best outcome.
+    SURVIVAL_CAP_STEPS = 400
 
-    def __init__(self, sim: NativeSim, agent: int = 0):
+    def __init__(self, sim: NativeSim, agent: int = 0, opponents: str | None = None):
         if not 0 <= agent < sim.config.cycle_count:
             raise ValueError(f"agent {agent} outside 0..{sim.config.cycle_count - 1}")
         self.sim = sim
         self.agent = agent
+        # None keeps the historical behaviour (every other cycle straight ahead);
+        # anything else is an opponent style from :mod:`opponents`.
+        self.opponents = opponents
+        self._opponent_set = None
+        self._steps = 0
         self._was_alive = True
         self._won = False
 
     def reset(self, seed: int | None = None):
         seed_value = 0 if seed is None else int(seed)
         self.sim.reset(seed_value)
+        if self.opponents is not None:
+            self._opponent_set = OpponentSet(
+                self.opponents, seats=self.sim.config.cycle_count, seed=seed_value
+            )
+        self._steps = 0
         observation = observation_mapping(self.sim, self.agent)
         self._was_alive = bool(observation["players"][self.agent]["flags"] & FLAG_ALIVE)
         self._won = False
@@ -393,18 +410,28 @@ class NativeBackend:
             "seed": seed_value,
             "generation": observation["generation"],
             "cycle_count": self.sim.config.cycle_count,
+            "opponents": self.opponents,
         }
         return observation, info
 
     def step(self, turn: int):
         actions = [0] * self.sim.config.cycle_count
+        if self._opponent_set is not None:
+            snap = self.sim.snapshot
+            walls, _total = self.sim.walls()
+            turns = self._opponent_set.turns(
+                snap.cycles, walls, self.sim if self._opponent_set.needs_sim else None
+            )
+            for index, opponent_turn in enumerate(turns):
+                actions[index] = int(opponent_turn)
         actions[self.agent] = int(turn)
         self.sim.step(actions)
         observation = observation_mapping(self.sim, self.agent)
         snap = self.sim.snapshot
 
+        self._steps += 1
         alive = bool(observation["players"][self.agent]["flags"] & FLAG_ALIVE)
-        reward = self.SURVIVAL_REWARD if alive else self.DEATH_PENALTY
+        reward = self._reward(alive)
         terminated = False
         if self._was_alive and not alive:
             terminated = True
@@ -427,6 +454,14 @@ class NativeBackend:
         }
         return observation, float(reward), terminated, truncated, info
 
+    def _reward(self, alive: bool) -> float:
+        """Dense survival reward, capped; the terminal bonuses are added by ``step``."""
+        if not alive:
+            return self.DEATH_PENALTY
+        if self._steps > self.SURVIVAL_CAP_STEPS:
+            return 0.0
+        return self.SURVIVAL_REWARD
+
     def _others_alive(self, observation: Mapping[str, Any]) -> bool:
         others = [
             player
@@ -439,12 +474,18 @@ class NativeBackend:
         self.sim.close()
 
 
-def make_env(config: SimConfig | None = None, agent: int = 0, seed: int = 0, **env_kwargs):
+def make_env(
+    config: SimConfig | None = None,
+    agent: int = 0,
+    seed: int = 0,
+    opponents: str | None = None,
+    **env_kwargs,
+):
     """Builds a ready-to-step :class:`arena_env.ArenaCyclesEnv` over the native sim."""
     from arena_env import ArenaCyclesEnv, EnvConfig
 
     sim = NativeSim(config, seed=seed)
-    backend = NativeBackend(sim, agent=agent)
+    backend = NativeBackend(sim, agent=agent, opponents=opponents)
     env = ArenaCyclesEnv(backend, env_kwargs.pop("env_config", None) or EnvConfig(**env_kwargs))
     env.reset(seed=seed)
     return env

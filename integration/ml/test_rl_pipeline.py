@@ -101,7 +101,24 @@ def test_evaluation_runs_full_episodes_and_reports_outcomes():
 def test_evaluation_is_deterministic_for_a_random_seed():
     first = ev.run_evaluation(seeds=(9001,), cycles=2, random_seed=11)
     second = ev.run_evaluation(seeds=(9001,), cycles=2, random_seed=11)
-    assert first["policies"]["random"] == second["policies"]["random"]
+
+    def behaviour(stats):
+        """Everything the episode decided, without wall-clock latency.
+
+        ``decision_us`` measures the host, not the game: two identical runs
+        differ by machine noise there, so it is excluded from the comparison
+        rather than weakening the rest of it.
+        """
+        return {
+            key: value
+            for key, value in stats.items()
+            if key not in ("episodes", "mean_decision_us")
+        }, [
+            {key: value for key, value in episode.items() if key != "decision_us"}
+            for episode in stats["episodes"]
+        ]
+
+    assert behaviour(first["policies"]["random"]) == behaviour(second["policies"]["random"])
 
 
 def test_ppo_model_learns_from_native_episodes_end_to_end(tmp_path):

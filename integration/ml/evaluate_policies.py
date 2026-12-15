@@ -1,8 +1,10 @@
 """Held-out evaluation harness for policies over the native simulator.
 
 Runs complete episodes on genuine ``libc01sim.so`` simulator state (never the
-test fixture) and reports, per policy: mean episode reward, mean survival
-steps, and win/death/truncation rates over a fixed list of held-out seeds.
+test fixture) and reports, per policy and per configuration: win rate, survival
+(decision steps), territory (trail length the cycle owns), episode reward and
+decision latency, each as its own number — a policy that survives longer is not
+credited with a win it did not earn.
 
 Policies compared:
 
@@ -10,15 +12,23 @@ Policies compared:
 * ``planner`` — the deterministic Rust c01 steering planner (real decision
   logic, called through its C ABI; see :mod:`planner_policy`).
 * ``learned`` — a trained PPO model (``stable_baselines3`` PPO, ``.zip``).
+* ``hybrid``  — the planner with learned tactical overrides (see
+  :mod:`hybrid_policy`).
 
-The harness is also a library: ``train_ppo`` calls :func:`run_evaluation`
-with the freshly trained model so every training run ships with its own
-held-out numbers.
+Opponents are the seeded per-seat policies of :mod:`opponents`. Every policy
+faces the same opponent seats for a given ``(cycles, seed)``, so the comparison
+is paired. ``DEFAULT_EVAL_SEEDS`` are the seeds the training runs never touch;
+``HELDOUT_CONFIGS`` adds configurations (neighbour counts and opponent styles)
+that no training run sampled.
+
+The harness is also a library: ``train_ppo`` calls :func:`run_evaluation` with
+the freshly trained model so every training run ships its own held-out numbers.
 """
 
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -35,10 +45,39 @@ assert TURN_TO_ACTION == {0: 0, -1: 1, 1: 2}
 
 DEFAULT_EVAL_SEEDS: tuple[int, ...] = (9001, 9002, 9003, 9004, 9005)
 DEFAULT_MAX_DECISION_STEPS = 3_000  # arena_env.EnvConfig.max_decision_steps
+DEFAULT_OPPONENTS = "mixed"
+
+#: Configurations no training run covers, so a report says how a policy behaves
+#: outside the distribution it was shaped on.
+HELDOUT_CONFIGS: tuple[dict, ...] = (
+    {"cycles": 6, "opponents": "mixed"},
+    {"cycles": 7, "opponents": "mixed"},
+    {"cycles": 5, "opponents": "avoider"},
+    {"cycles": 4, "opponents": "circler"},
+)
+#: Extra seeds for those configurations (never used in training).
+HELDOUT_EXTRA_SEEDS: tuple[int, ...] = (9101, 9102, 9103)
 
 
-class _EpisodeResult(dict):
-    pass
+def _trail_owner(mapping: dict) -> tuple[float, float]:
+    """Length of trail the local cycle owns and its share of all trail."""
+    local = [p for p in mapping["players"] if p["flags"] & 0x8]
+    if not local:
+        return 0.0, 0.0
+    owner_id = local[0]["player_id"]
+    total = 0.0
+    mine = 0.0
+    for wall in mapping["walls"]:
+        length = float(
+            np.hypot(
+                wall["end"]["x"] - wall["start"]["x"],
+                wall["end"]["y"] - wall["start"]["y"],
+            )
+        )
+        total += length
+        if wall["owner_id"] == owner_id:
+            mine += length
+    return mine, (mine / total if total > 0 else 0.0)
 
 
 def _run_episode(
@@ -46,19 +85,25 @@ def _run_episode(
     seed: int,
     act: Callable[[dict, np.ndarray | None], int],
     max_decision_steps: int = DEFAULT_MAX_DECISION_STEPS,
-) -> _EpisodeResult:
+    opponents: str | None = DEFAULT_OPPONENTS,
+    opponent_slots: int = 0,
+) -> dict:
     """Plays one full episode on the native simulator with a fixed seed."""
     sim = NativeSim(SimConfig(cycle_count=cycles), seed=seed)
     try:
-        backend = NativeBackend(sim, agent=0)
+        backend = NativeBackend(sim, agent=0, opponents=opponents)
         mapping, _info = backend.reset(seed=seed)
+        initial_players = len([p for p in mapping["players"] if p["flags"] & 0x1])
         total_reward = 0.0
         steps = 0
         outcome = "truncated"
         won = False
+        decision_s = 0.0
         while True:
-            encoded = arena_env.encode_observation(mapping)
+            encoded = arena_env.encode_observation(mapping, opponent_slots)
+            started = time.perf_counter()
             turn = arena_env.ACTION_TO_TURN[act(mapping, encoded)]
+            decision_s += time.perf_counter() - started
             mapping, reward, terminated, truncated, info = backend.step(turn)
             total_reward += float(reward)
             steps += 1
@@ -72,13 +117,22 @@ def _run_episode(
                 else:
                     outcome = "truncated"
                 break
-        return _EpisodeResult(
-            seed=seed,
-            steps=steps,
-            reward=round(total_reward, 6),
-            outcome=outcome,
-            final_time=round(float(info["time"]), 6),
-        )
+        trail, share = _trail_owner(mapping)
+        alive = int(info.get("alive_count", 0))
+        return {
+            "seed": seed,
+            "cycles": cycles,
+            "opponents": opponents,
+            "steps": steps,
+            "reward": round(total_reward, 6),
+            "outcome": outcome,
+            "final_time": round(float(info["time"]), 6),
+            "territory": round(trail, 1),
+            "territory_share": round(share, 4),
+            "decision_us": round(decision_s / steps * 1e6, 2),
+            "survivors": alive,
+            "eliminated": max(0, initial_players - alive),
+        }
     finally:
         sim.close()
 
@@ -114,45 +168,135 @@ def _learned(model) -> Callable[[dict, np.ndarray | None], int]:
     return act
 
 
+def _average(episodes: list[dict], key: str) -> float:
+    return float(np.mean([episode[key] for episode in episodes]))
+
+
+def aggregate(episodes: list[dict]) -> dict:
+    """Per-policy numbers: every metric kept apart, none folded into reward."""
+    counts = {"win": 0, "death": 0, "truncated": 0}
+    for episode in episodes:
+        counts[episode["outcome"]] += 1
+    return {
+        "episodes": episodes,
+        "mean_reward": round(_average(episodes, "reward"), 6),
+        "mean_steps": round(_average(episodes, "steps"), 3),
+        "mean_territory": round(_average(episodes, "territory"), 1),
+        "mean_territory_share": round(_average(episodes, "territory_share"), 4),
+        "mean_decision_us": round(_average(episodes, "decision_us"), 2),
+        "mean_eliminated": round(_average(episodes, "eliminated"), 2),
+        "win_rate": counts["win"] / len(episodes),
+        "death_rate": counts["death"] / len(episodes),
+        "truncation_rate": counts["truncated"] / len(episodes),
+    }
+
+
 def run_evaluation(
     model=None,
     seeds: tuple[int, ...] | list[int] = DEFAULT_EVAL_SEEDS,
     cycles: int = 2,
     random_seed: int = 1234,
+    opponents: str | None = DEFAULT_OPPONENTS,
+    policies: dict[str, Callable[[dict, np.ndarray | None], int]] | None = None,
+    heldout_configs: tuple[dict, ...] | None = None,
+    opponent_slots: int = 0,
 ) -> dict:
-    """Evaluates random, planner and (when given) the learned policy."""
-    results: dict = {"seeds": list(seeds), "cycles": cycles, "policies": {}}
-    policies: dict[str, Callable[[dict, np.ndarray | None], int]] = {
+    """Evaluates the baseline policies, the model and any extra ``policies``.
+
+    ``policies`` takes ``{name: act}`` so a caller can add the hybrid or a
+    supervised component without this module importing it.
+    """
+    results: dict = {
+        "seeds": list(seeds),
+        "cycles": cycles,
+        "opponents": opponents,
+        "policies": {},
+        "heldout": {},
+    }
+    acts: dict[str, Callable[[dict, np.ndarray | None], int]] = {
         "random": _uniform_random(np.random.default_rng(random_seed)),
         "planner": _planner(),
     }
     if model is not None:
-        policies["learned"] = _learned(model)
+        acts["learned"] = _learned(model)
+    if policies:
+        acts.update(policies)
 
-    for name, act in policies.items():
-        episodes = [_run_episode(cycles, seed, act) for seed in seeds]
-        counts = {"win": 0, "death": 0, "truncated": 0}
-        for episode in episodes:
-            counts[episode["outcome"]] += 1
-        results["policies"][name] = {
-            "episodes": episodes,
-            "mean_reward": round(float(np.mean([e["reward"] for e in episodes])), 6),
-            "mean_steps": round(float(np.mean([e["steps"] for e in episodes])), 3),
-            "win_rate": counts["win"] / len(episodes),
-            "death_rate": counts["death"] / len(episodes),
-            "truncation_rate": counts["truncated"] / len(episodes),
-        }
+    for name, act in acts.items():
+        episodes = [
+            _run_episode(cycles, seed, act, opponents=opponents, opponent_slots=opponent_slots)
+            for seed in seeds
+        ]
+        results["policies"][name] = aggregate(episodes)
+
+    for config in heldout_configs if heldout_configs is not None else HELDOUT_CONFIGS:
+        key = f"cycles{config['cycles']}-{config['opponents']}"
+        block: dict = {}
+        for name, act in acts.items():
+            episodes = [
+                _run_episode(
+                    config["cycles"],
+                    seed,
+                    act,
+                    opponents=config["opponents"],
+                    opponent_slots=opponent_slots,
+                )
+                for seed in HELDOUT_EXTRA_SEEDS
+            ]
+            block[name] = aggregate(episodes)
+        results["heldout"][key] = block
     return results
 
 
-def summarise(results: dict) -> str:
-    lines = []
-    for name, stats in results["policies"].items():
-        lines.append(
-            f"{name:>8}: reward {stats['mean_reward']:+.3f}  steps {stats['mean_steps']:8.1f}  "
-            f"win {stats['win_rate']:.0%}  death {stats['death_rate']:.0%}  "
-            f"trunc {stats['truncation_rate']:.0%}"
+#: Cycle counts used for head-to-head duels against planner-driven opponents.
+DUEL_COUNTS: tuple[int, ...] = (2, 3, 4)
+
+
+def run_duels(
+    model=None,
+    seeds: tuple[int, ...] | list[int] = DEFAULT_EVAL_SEEDS,
+    policies: dict[str, Callable[[dict, np.ndarray | None], int]] | None = None,
+    counts: tuple[int, ...] = DUEL_COUNTS,
+    opponent_slots: int = 0,
+) -> dict:
+    """Head-to-head matches: every opponent seat is driven by the Rust planner.
+
+    This is the only measurement where the planner can actually be beaten in
+    play — in a shared-episode comparison the two policies never meet, so a win
+    rate of zero for both says nothing about which is better. Here the win rate
+    is "the policy survived while every planner cycle died".
+    """
+    return {
+        f"cycles{count}": run_evaluation(
+            model=model,
+            seeds=seeds,
+            cycles=count,
+            opponents="planner",
+            policies=policies,
+            heldout_configs=(),
+            opponent_slots=opponent_slots,
         )
+        for count in counts
+    }
+
+
+def summarise(results: dict) -> str:
+    def row(name: str, stats: dict) -> str:
+        return (
+            f"{name:>8}: win {stats['win_rate']:4.0%}  surv {stats['mean_steps']:7.1f} steps  "
+            f"terr {stats['mean_territory']:6.0f} ({stats['mean_territory_share']:4.1%})  "
+            f"reward {stats['mean_reward']:+7.2f}  killed {stats['mean_eliminated']:.1f}  "
+            f"death {stats['death_rate']:4.0%}  trunc {stats['truncation_rate']:4.0%}  "
+            f"latency {stats['mean_decision_us']:6.1f}us"
+        )
+
+    lines = [f"cycles={results['cycles']} opponents={results['opponents']}"]
+    for name, stats in results["policies"].items():
+        lines.append(row(name, stats))
+    for key, block in results.get("heldout", {}).items():
+        lines.append(f"held-out {key} (seeds {list(HELDOUT_EXTRA_SEEDS)})")
+        for name, stats in block.items():
+            lines.append("  " + row(name, stats))
     return "\n".join(lines)
 
 
@@ -163,6 +307,14 @@ def main() -> int:
     parser.add_argument("--model", type=Path, default=None, help="trained PPO .zip to evaluate")
     parser.add_argument("--cycles", type=int, default=2)
     parser.add_argument("--seeds", type=int, nargs="*", default=list(DEFAULT_EVAL_SEEDS))
+    parser.add_argument("--opponents", default=DEFAULT_OPPONENTS, help="opponent style, or 'passive'")
+    parser.add_argument("--opponent-slots", type=int, default=0,
+                        help="encode observations with this many opponent feature slots "
+                             "(must match the trained model's --opponent-slots)")
+    parser.add_argument("--no-heldout", action="store_true", help="skip the unseen configurations")
+    parser.add_argument("--duel", action="store_true",
+                        help="head-to-head against planner-driven opponents instead of a "
+                             "shared-episode comparison")
     parser.add_argument("--out", type=Path, default=None, help="write the JSON report here")
     args = parser.parse_args()
 
@@ -171,12 +323,31 @@ def main() -> int:
         from stable_baselines3 import PPO
 
         model = PPO.load(args.model)
-    results = run_evaluation(model=model, seeds=tuple(args.seeds), cycles=args.cycles)
+    opponents = None if args.opponents in ("passive", "none", "straight") else args.opponents
+    if args.duel:
+        from evaluate_policies import run_duels
+
+        results = run_duels(
+            model=model, seeds=tuple(args.seeds), opponent_slots=args.opponent_slots
+        )
+    else:
+        results = run_evaluation(
+            model=model,
+            seeds=tuple(args.seeds),
+            cycles=args.cycles,
+            opponents=opponents,
+            heldout_configs=() if args.no_heldout else None,
+            opponent_slots=args.opponent_slots,
+        )
     report = json.dumps(results, indent=2)
     if args.out is not None:
         args.out.write_text(report)
         print(f"wrote {args.out}")
-    print(summarise(results))
+    if args.duel:
+        for key in sorted(results):
+            print(summarise(results[key]))
+    else:
+        print(summarise(results))
     return 0
 
 

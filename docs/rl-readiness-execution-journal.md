@@ -765,3 +765,20 @@ Checks on the final tree: `pytest test_native_sim.py test_arena_env.py
 test_rl_pipeline.py` → 32 passed, exit 0. The bridge suite keeps its 19
 pre-existing failures documented at the previous head (untouched by these
 Python-side changes; no Rust test was edited or skipped).
+
+### Scaled run: 1 000 000 steps (2026-12-15)
+
+Same configuration, seed 42, 1 M steps (wall 768 s, CPU), checkpoints at
+every 200 k. Held-out seeds 9001–9005:
+
+| Held-out policy | mean reward | mean steps | win rate |
+| --- | --- | --- | --- |
+| random | +0.224 | 123.4 | 0 % |
+| planner | +0.184 | 119.4 | 0 % |
+| learned (PPO, 1 M) | **+1.364** | 146.8 | **60 %** |
+
+The learned policy wins 3 of 5 held-out episodes against one opponent cycle
+under the native rules — the first learned behaviour on this codebase that
+beats the deterministic planner. `metadata.json` for the run records git
+commit `20590ca65d3974b5776393bea9df33c55d34fd1d`, simulator SHA-256
+`c2cb578b875c7b9a…` and all hyper-parameters.

@@ -1,0 +1,153 @@
+{
+  "purpose": "controlled notebook execution evidence; no training performed",
+  "generated_at": "2026-12-13T15:24:35+00:00",
+  "runner": {
+    "python": "3.11.2",
+    "platform": "Linux-4.19.0-gvisor-x86_64-with-glibc2.36",
+    "machine": "x86_64",
+    "nbclient": "0.11.0",
+    "kernel": "python3"
+  },
+  "repo_root": "/tmp/xfer3/work",
+  "notebooks": [
+    {
+      "notebook": "integration/kaggle/smoke_notebook.ipynb",
+      "source_sha256": "5ae3da100e2f3e21e63dc41e4d0368876c9f82fa30f818f11f787c6981337488",
+      "source_bytes": 4923,
+      "allow_errors": false,
+      "cell_timeout_s": 600,
+      "kernel_error": null,
+      "wall_seconds": 6.07,
+      "code_cells": [
+        {
+          "cell": 1,
+          "execution_count": 1,
+          "errors": [],
+          "stdout": "repo root: /tmp/xfer3/work\n"
+        },
+        {
+          "cell": 2,
+          "execution_count": 2,
+          "errors": [],
+          "stdout": "python   3.11.2\nnumpy    1.26.4\ngymnasium 1.0.0\ntorch    2.5.1+cu124\ncontract constants: OBSERVATION_DIM=97, turns=(-1,0,1), DECISION_PERIOD_S=0.1\n"
+        },
+        {
+          "cell": 3,
+          "execution_count": 3,
+          "errors": [],
+          "stdout": " simulator validation\",\n  \"training_performed\": false,\n  \"backend\": \"test_fixture\",\n  \"versions\": {\n    \"python\": \"3.11.2\",\n    \"platform\": \"Linux-4.19.0-gvisor-x86_64-with-glibc2.36\",\n    \"numpy\": \"1.26.4\",\n    \"torch\": \"2.5.1+cu124\",\n    \"gymnasium\": \"1.0.0\",\n    \"stable_baselines3\": \"2.4.0\",\n    \"onnx\": \"1.17.0\",\n    \"onnxruntime\": \"1.20.1\"\n  },\n  \"sources\": {\n    \"arena_env.py\": \"a9f016cdf3ed0546df3151fe988adee3207f6cb3f53936bdae7a875b43275ac4\",\n    \"fixtures.py\": \"da369ac4f9aaa6233eb031d07b268aed918cfbae4b316c3ba26570cdf00992ed\",\n    \"git_commit\": null\n  },\n  \"checks\": {\n    \"environment_contract\": {\n      \"decision_steps\": 200,\n      \"return\": 0.0,\n      \"truncated\": true,\n      \"status\": \"pass\"\n    },\n    \"encoder_invariants\": {\n      \"observation_dim\": 97,\n      \"status\": \"pass\"\n    },\n    \"untrained_policy_forward\": {\n      \"parameters_untrained\": 8516,\n      \"actions\": [\n        2,\n        2,\n        2,\n        2,\n        2\n      ],\n      \"training_performed\": false,\n      \"status\": \"pass\"\n    }\n  },\n  \"checks_passed\": 3,\n  \"checks_failed\": 0,\n  \"backend_note\": \"labelled test fixture (not a simulator)\"\n}\nwritten: /tmp/xfer3/work/integration/ml/metrics/notebook-smoke.json\n"
+        }
+      ],
+      "executed_cells": 3,
+      "executed_copy": "smoke_notebook.executed.ipynb",
+      "executed_sha256": "1f69b90861bb0771ee39c54edceb95f154523dbb89bd842c7da5e99c5476eb1e"
+    },
+    {
+      "notebook": "integration/kaggle/evaluation.ipynb",
+      "source_sha256": "1fad64bb4fc49a2688e1e12d5dbf6e5719a1199a56dff723b14ef80f05147cfc",
+      "source_bytes": 5685,
+      "allow_errors": true,
+      "cell_timeout_s": 900,
+      "kernel_error": null,
+      "wall_seconds": 0.97,
+      "code_cells": [
+        {
+          "cell": 1,
+          "execution_count": 1,
+          "errors": [],
+          "stdout": "repo root: /tmp/xfer3/work\nbundle: None\n"
+        },
+        {
+          "cell": 2,
+          "execution_count": 2,
+          "errors": [],
+          "stdout": "{\n  \"blockers\": [\n    \"dataset status: not_supplied\",\n    \"native Retrocycles simulator is absent or not supplied\"\n  ],\n  \"checkpoint_io_smoke\": \"not_run_by_preflight\",\n  \"dataset\": {\n    \"path\": null,\n    \"status\": \"not_supplied\"\n  },\n  \"host\": {\n    \"gpu\": {\n      \"devices\": [],\n      \"status\": \"not_detected\"\n    },\n    \"logical_cpu_count\": 16,\n    \"machine\": \"x86_64\",\n    \"os\": \"Linux-4.19.0-gvisor-x86_64-with-glibc2.36\",\n    \"physical_memory_bytes\": 12884901888,\n    \"python\": \"3.11.2\",\n    \"pytorch_available\": true\n  },\n  \"mode\": \"preflight_only_no_training\",\n  \"readiness\": \"blocked\",\n  \"report_version\": 1,\n  \"repository\": {\n    \"cargo_available\": true,\n    \"dataset_cli\": null,\n    \"path\": \"/tmp/xfer3/work\"\n  },\n  \"simulator\": {\n    \"parity\": \"not_established\",\n    \"path\": null,\n    \"status\": \"missing\"\n  },\n  \"training_started\": false\n}\npreflight exit: 1\n"
+        },
+        {
+          "cell": 3,
+          "execution_count": 3,
+          "errors": [
+            {
+              "ename": "RuntimeError",
+              "evalue": "evaluation blocked; no numbers produced: dataset status: not_supplied; native Retrocycles simulator is absent or not supplied; dataset acceptance: not_supplied; simulator parity: not_established; readiness: blocked"
+            }
+          ],
+          "stdout": "blockers:\n - dataset status: not_supplied\n - native Retrocycles simulator is absent or not supplied\n - dataset acceptance: not_supplied\n - simulator parity: not_established\n - readiness: blocked\n"
+        }
+      ],
+      "executed_cells": 3,
+      "executed_copy": "evaluation.executed.ipynb",
+      "executed_sha256": "289badf59827eef329918613f9c0604e5bb105b502bc2b420b6fb783b53fbfeb"
+    },
+    {
+      "notebook": "integration/kaggle/training_NOT_TO_RUN.ipynb",
+      "source_sha256": "09784dfe7b4f22095a34bd9bf229666865202b41794d44367b913ccc435ecf0b",
+      "source_bytes": 3471,
+      "allow_errors": true,
+      "cell_timeout_s": 120,
+      "kernel_error": null,
+      "wall_seconds": 0.9,
+      "code_cells": [
+        {
+          "cell": 1,
+          "execution_count": 1,
+          "errors": [
+            {
+              "ename": "RuntimeError",
+              "evalue": "REFUSED: this cell is training. The authoritative prompt (Master-Execution-Prompt.txt sha256 502806608e810a2abb8e1e42b54490362ab8b351f479d64a010f1c3e8bc3f539) forbids starting RL or creating a trained model, and requires stopping immediately before training begins. Set AUTHORISED only with a written"
+            }
+          ],
+          "stdout": ""
+        },
+        {
+          "cell": 2,
+          "execution_count": 2,
+          "errors": [
+            {
+              "ename": "RuntimeError",
+              "evalue": "REFUSED: environment construction is training. The authoritative prompt (Master-Execution-Prompt.txt sha256 502806608e810a2abb8e1e42b54490362ab8b351f479d64a010f1c3e8bc3f539) forbids starting RL or creating a trained model, and requires stopping immediately before training begins. Set AUTHORISED only"
+            }
+          ],
+          "stdout": ""
+        },
+        {
+          "cell": 3,
+          "execution_count": 3,
+          "errors": [
+            {
+              "ename": "RuntimeError",
+              "evalue": "REFUSED: policy creation is training. The authoritative prompt (Master-Execution-Prompt.txt sha256 502806608e810a2abb8e1e42b54490362ab8b351f479d64a010f1c3e8bc3f539) forbids starting RL or creating a trained model, and requires stopping immediately before training begins. Set AUTHORISED only with a w"
+            }
+          ],
+          "stdout": ""
+        },
+        {
+          "cell": 4,
+          "execution_count": 4,
+          "errors": [
+            {
+              "ename": "RuntimeError",
+              "evalue": "REFUSED: PPO training is training. The authoritative prompt (Master-Execution-Prompt.txt sha256 502806608e810a2abb8e1e42b54490362ab8b351f479d64a010f1c3e8bc3f539) forbids starting RL or creating a trained model, and requires stopping immediately before training begins. Set AUTHORISED only with a writ"
+            }
+          ],
+          "stdout": ""
+        },
+        {
+          "cell": 5,
+          "execution_count": 5,
+          "errors": [
+            {
+              "ename": "RuntimeError",
+              "evalue": "REFUSED: checkpoint write is training. The authoritative prompt (Master-Execution-Prompt.txt sha256 502806608e810a2abb8e1e42b54490362ab8b351f479d64a010f1c3e8bc3f539) forbids starting RL or creating a trained model, and requires stopping immediately before training begins. Set AUTHORISED only with a "
+            }
+          ],
+          "stdout": ""
+        }
+      ],
+      "executed_cells": 5,
+      "executed_copy": "training_NOT_TO_RUN.executed.ipynb",
+      "executed_sha256": "5398547024cebb92dd7c5c9a01f81dfcbafb6405a38e58e2a12b9f0fc321f1f4"
+    }
+  ],
+  "evidence_directory": "integration/kaggle/evidence/"
+}

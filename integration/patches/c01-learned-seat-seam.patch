@@ -548,22 +548,122 @@ index 0000000..d1df513
 +    std::printf("c01 learned seat tests passed\n");
 +    return 0;
 +}
+diff --git a/integration/bridge/cpp_tests/c01_measurement_window_test.cpp b/integration/bridge/cpp_tests/c01_measurement_window_test.cpp
+new file mode 100644
+index 0000000..bf05cfb
+--- /dev/null
++++ b/integration/bridge/cpp_tests/c01_measurement_window_test.cpp
+@@ -0,0 +1,79 @@
++// Focused tests for the C01 measurement window and steering gate.
++// Build: g++ -std=c++17 -I integration/include cpp_tests/c01_measurement_window_test.cpp
++#include "c01_measurement_window.hpp"
++
++#include <cassert>
++#include <cstdio>
++#include <initializer_list>
++
++using namespace arena_c01;
++
++static void the_window_opens_on_the_first_valid_marker_one()
++{
++    MeasurementWindow window;
++    assert(!window.open);
++    assert(window.observe(1, 7, 1000));
++    assert(window.open && window.generation == 7 && window.tick == 1000);
++    // Later valid samples never move the window.
++    assert(!window.observe(1, 7, 1012));
++    assert(!window.observe(1, 8, 2012));
++    assert(window.generation == 7 && window.tick == 1000);
++}
++
++static void invalid_marker_counts_never_open_the_window()
++{
++    for (uint32_t count : {0u, 2u, 3u, 0xffffffffu}) {
++        MeasurementWindow window;
++        assert(!window.observe(count, 1, 1));
++        assert(!window.open && window.generation == 0 && window.tick == 0);
++    }
++}
++
++static void the_window_survives_invalid_samples_until_a_valid_marker_one()
++{
++    MeasurementWindow window;
++    assert(!window.observe(0, 3, 10));
++    assert(!window.observe(2, 3, 11));
++    assert(!window.observe(3, 3, 12));
++    assert(!window.open);
++    assert(window.observe(1, 3, 13));
++    assert(window.open && window.tick == 13);
++}
++
++static void steering_modes_parse()
++{
++    assert(steering_mode_from_env(nullptr) == kSteeringDisabled);
++    assert(steering_mode_from_env("") == kSteeringDisabled);
++    assert(steering_mode_from_env("0") == kSteeringDisabled);
++    assert(steering_mode_from_env("1") == kSteeringEnabled);
++    assert(steering_mode_from_env("on") == kSteeringEnabled);
++    assert(steering_mode_from_env("enabled") == kSteeringEnabled);
++    assert(steering_mode_from_env("positive") == kSteeringEnabled);
++    assert(steering_mode_from_env("negative-control") == kSteeringNegativeControl);
++    assert(steering_mode_from_env("bogus") == kSteeringDisabled);
++}
++
++static void steering_acts_only_with_an_open_window_and_enabled_mode()
++{
++    MeasurementWindow open, closed;
++    assert(open.observe(1, 1, 1));
++    assert(!steering_act_allowed(kSteeringEnabled, closed));
++    assert(steering_act_allowed(kSteeringEnabled, open));
++    // Negative control still requires (and opens) the window but never acts.
++    assert(!steering_act_allowed(kSteeringNegativeControl, open));
++    assert(!steering_act_allowed(kSteeringDisabled, open));
++    MeasurementWindow control;
++    assert(control.observe(1, 1, 1));
++    assert(control.open && !steering_act_allowed(kSteeringNegativeControl, control));
++}
++
++int main()
++{
++    the_window_opens_on_the_first_valid_marker_one();
++    invalid_marker_counts_never_open_the_window();
++    the_window_survives_invalid_samples_until_a_valid_marker_one();
++    steering_modes_parse();
++    steering_acts_only_with_an_open_window_and_enabled_mode();
++    std::printf("c01 measurement window tests passed\n");
++    return 0;
++}
 diff --git a/integration/bridge/src/observation.cpp b/integration/bridge/src/observation.cpp
-index 3739530..8485258 100644
+index 1f00c6a..2a63e64 100644
 --- a/integration/bridge/src/observation.cpp
 +++ b/integration/bridge/src/observation.cpp
-@@ -3,6 +3,7 @@
+@@ -2,6 +2,8 @@
+ #ifdef HAVE_ARENA_ENGINE_BRIDGE
  #include "arena_abi_assertions.hpp"
  #include "route_sampling.hpp"
- #include "c01_measurement_window.hpp"
++#include "c01_measurement_window.hpp"
 +#include "c01_learned_seat.h"
  #include "eAdvWall.h"
  #include "eGrid.h"
  #include "ePlayer.h"
-@@ -111,6 +112,97 @@ int c01_last_decided_turn = 0;
- double c01_last_decision_time = 0;
- uint64_t c01_window_opened_tick = 0, c01_decisions = 0, c01_turns_issued = 0;
- 
+@@ -96,6 +98,146 @@ ArenaNativeEventStats native_event_stats = {};
+ int shadow_mode = 0;
+ int benchmark_error = 0;
+ int current_local_marker_reason = 0;
++
++namespace {
++// C01 preflight steering. The measurement window opens on the first valid
++// observation whose preflight detail reports exactly one local marker
++// (marker_one); steering acts only after that, through the native
++// gCycle::Act path under the Policy action source (3), so the transition
++// record carries the executed turn plus the observation it was based on.
++arena_c01::SteeringMode c01_steering_mode = arena_c01::kSteeringDisabled;
++bool c01_steering_mode_read = false;
++arena_c01::MeasurementWindow c01_measurement_window;
++int c01_last_decided_turn = 0;
++double c01_last_decision_time = 0;
++uint64_t c01_window_opened_tick = 0, c01_decisions = 0, c01_turns_issued = 0;
++
 +// Learned-seat wiring. The seat is opened when steering first acts after a
 +// session reset and closed on the next reset, so every capture window runs
 +// against exactly one seat. Policy blob: RETROCYCLES_ARENA_MODEL names the
@@ -611,6 +711,7 @@ index 3739530..8485258 100644
 +}
 +
 +}  // namespace
++}  // namespace
 +
 +// Exposed for tests and the capture verifier: one accounting window per
 +// capture session. arena_capture_c01_learned_reset starts a new window on the
@@ -642,6 +743,14 @@ index 3739530..8485258 100644
 +
 +int arena_capture_c01_learned_faulted() { return c01_seat.faulted ? 1 : 0; }
 +
++// Runtime switch for the seat's mode: lets an operator or a test disable the
++// learned policy mid-capture (kArenaLearnedModePlanner) and restore it without
++// tearing the session down. Returns 1 when the switch was accepted.
++int arena_capture_c01_learned_set_mode(uint32_t mode)
++{
++    return c01_seat.set_mode(mode) == kArenaLearnedOk ? 1 : 0;
++}
++
 +const char *arena_capture_c01_learned_mode_name() { return arena_c01::seat_mode_name(c01_seat.mode); }
 +
 +const char *arena_capture_c01_learned_fallback_name()
@@ -655,54 +764,90 @@ index 3739530..8485258 100644
 +    return &c01_seat_last_stats;
 +}
 +
- arena_c01::SteeringMode c01_mode()
- {
-     if (!c01_steering_mode_read) {
-@@ -123,14 +215,17 @@ arena_c01::SteeringMode c01_mode()
- 
- void reset_c01_session()
- {
++namespace {
++
++arena_c01::SteeringMode c01_mode()
++{
++    if (!c01_steering_mode_read) {
++        c01_steering_mode = arena_c01::steering_mode_from_env(
++            std::getenv("RETROCYCLES_ARENA_STEERING"));
++        c01_steering_mode_read = true;
++    }
++    return c01_steering_mode;
++}
++
++void reset_c01_session()
++{
 +    c01_seat.close();
 +    c01_learned_turns = 0;
 +    c01_planner_turns = 0;
 +    c01_seat_last_stats = ArenaLearnedSeatStats();
-     c01_measurement_window = arena_c01::MeasurementWindow();
-     c01_last_decided_turn = 0;
-     c01_last_decision_time = 0;
-     c01_window_opened_tick = 0;
- }
- 
--void c01_steering_apply(const ArenaBounds &bounds, float time);
--}
++    c01_measurement_window = arena_c01::MeasurementWindow();
++    c01_last_decided_turn = 0;
++    c01_last_decision_time = 0;
++    c01_window_opened_tick = 0;
++}
++
 +void c01_steering_apply(const ArenaObservation &obs, float time);
- 
++
  std::ofstream preflight_progress_stream;
  
-@@ -646,7 +741,7 @@ void arena_capture_step(eGrid &grid, float time, uint32_t mode)
-                         c01_detail.local_marker_count, metrics.generation, metrics.tick))
-                     c01_window_opened_tick = metrics.tick;
-                 if (arena_c01::steering_act_allowed(c01_mode(), c01_measurement_window))
--                    c01_steering_apply(obs.bounds, time);
-+                    c01_steering_apply(obs, time);
-             }
+ 
+@@ -353,6 +495,7 @@ void arena_capture_begin()
+     arena_capture_startup_trace("begin");
+     arena_capture_traced_steps = 0;
+     metrics = Metrics{};
++    reset_c01_session();
+     route_recorder = nullptr;
+     g_native_event_recorder = nullptr;
+     route_record_stats = {};
+@@ -471,6 +614,7 @@ void arena_capture_round()
+     arena_capture_startup_trace("round_enter");
+     ++metrics.generation;
+     metrics.last_observation_tick = 0;
++    reset_c01_session();
+     if (shadow_mode == 2) arena_shadow_round(shadow, metrics.generation);
+     metrics.round_tick = 0;
+     arena_capture_startup_trace("round_exit");
+@@ -601,10 +745,108 @@ void arena_capture_step(eGrid &grid, float time, uint32_t mode)
+             if (players[i].flags & 1u)
+                 metrics.max_age = std::max(metrics.max_age, std::abs(time - sampled));
          }
++        if (c01_mode() != arena_c01::kSteeringDisabled) {
++            ArenaRoutePreflightDetail c01_detail = {};
++            if (arena_route_preflight_detail(&obs, metrics.generation, metrics.tick, &c01_detail) == 0) {
++                if (c01_measurement_window.observe(
++                        c01_detail.local_marker_count, metrics.generation, metrics.tick))
++                    c01_window_opened_tick = metrics.tick;
++                if (arena_c01::steering_act_allowed(c01_mode(), c01_measurement_window))
++                    c01_steering_apply(obs, time);
++            }
++        }
      }
-@@ -654,8 +749,9 @@ void arena_capture_step(eGrid &grid, float time, uint32_t mode)
+     if (trace_step) arena_capture_startup_trace("step_exit");
  }
  
- namespace {
--void c01_steering_apply(const ArenaBounds &bounds, float time)
++namespace {
 +void c01_steering_apply(const ArenaObservation &obs, float time)
- {
++{
 +    const ArenaBounds &bounds = obs.bounds;
-     auto *local = ePlayer::PlayerConfig(0);
-     ePlayerNetID *player = local ? static_cast<ePlayerNetID *>(local->netPlayer) : nullptr;
-     gCycle *cycle = player ? dynamic_cast<gCycle *>(player->Object()) : nullptr;
-@@ -673,7 +769,32 @@ void c01_steering_apply(const ArenaBounds &bounds, float time)
-     input.simulation_time = time;
-     input.last_decision_time = c01_last_decision_time;
-     ArenaSteeringDecision decision = {};
--    if (arena_c01_steering_decide(&input, &decision) != 0) return;
++    auto *local = ePlayer::PlayerConfig(0);
++    ePlayerNetID *player = local ? static_cast<ePlayerNetID *>(local->netPlayer) : nullptr;
++    gCycle *cycle = player ? dynamic_cast<gCycle *>(player->Object()) : nullptr;
++    if (!cycle || !cycle->Alive()) return;
++    const auto position = cycle->Position(), direction = cycle->Direction();
++    ArenaSteeringInput input = {};
++    input.position[0] = position.x;
++    input.position[1] = position.y;
++    input.direction[0] = direction.x;
++    input.direction[1] = direction.y;
++    input.centre[0] = (bounds.min.x + bounds.max.x) * 0.5;
++    input.centre[1] = (bounds.min.y + bounds.max.y) * 0.5;
++    input.speed = cycle->Speed();
++    input.previous_turn = static_cast<int8_t>(c01_last_decided_turn);
++    input.simulation_time = time;
++    input.last_decision_time = c01_last_decision_time;
++    ArenaSteeringDecision decision = {};
 +    // Seat decide: the seat is opened lazily on the first acting frame in the
 +    // mode RETROCYCLES_ARENA_SEAT_MODE selects (auto when unset). Only a
 +    // decision the seat reports as the policy's steers the cycle, and only a
@@ -729,23 +874,151 @@ index 3739530..8485258 100644
 +    if (arena_c01_steering_decide(&input, &decision) != 0) {
 +        return;
 +    }
-     ++c01_decisions;
-     if (decision.reason == ARENA_STEERING_REASON_CADENCE) return;
-     c01_last_decision_time = time;
-@@ -685,6 +806,7 @@ void c01_steering_apply(const ArenaBounds &bounds, float time)
-         return;
-     TransitionActionSourceGuard guard(3);  // Policy: C01 steering decision
-     cycle->Act(decision.turn < 0 ? &eGameObject::se_turnLeft : &eGameObject::se_turnRight, 1);
++    ++c01_decisions;
++    if (decision.reason == ARENA_STEERING_REASON_CADENCE) return;
++    c01_last_decision_time = time;
++    c01_last_decided_turn = decision.turn;
++    // Fresh turns act; hysteresis holds (5) keep the turn already executed, so
++    // only a new decision ever reaches gCycle::Act.
++    if (decision.reason < ARENA_STEERING_REASON_TURN_LEFT ||
++        decision.reason > ARENA_STEERING_REASON_REVERSE_RIGHT || decision.turn == 0)
++        return;
++    TransitionActionSourceGuard guard(3);  // Policy: C01 steering decision
++    cycle->Act(decision.turn < 0 ? &eGameObject::se_turnLeft : &eGameObject::se_turnRight, 1);
 +    ++c01_planner_turns;
-     ++c01_turns_issued;
++    ++c01_turns_issued;
++}
++}  // namespace
++
++extern "C" uint32_t arena_c01_steering_mode_value(void)
++{
++    return static_cast<uint32_t>(c01_mode());
++}
++
++extern "C" uint32_t arena_c01_measurement_window_open(void)
++{
++    return c01_measurement_window.open ? 1u : 0u;
++}
++
++extern "C" uint64_t arena_c01_measurement_window_tick(void)
++{
++    return c01_window_opened_tick;
++}
++
++extern "C" uint64_t arena_c01_decisions_taken(void)
++{
++    return c01_decisions;
++}
++
++extern "C" uint64_t arena_c01_turns_issued(void)
++{
++    return c01_turns_issued;
++}
++
+ static int arena_capture_record_outcome_impl(OutcomeEvent *event, uint64_t *native_event_id)
+ {
+     if (native_event_id) *native_event_id = 0;
+diff --git a/integration/include/arena_abi_assertions.hpp b/integration/include/arena_abi_assertions.hpp
+index 5c39e60..cbaa5f6 100644
+--- a/integration/include/arena_abi_assertions.hpp
++++ b/integration/include/arena_abi_assertions.hpp
+@@ -231,10 +231,13 @@ ARENA_ABI_FN(arena_route_record_destroy, void (*)(ArenaRouteRecorder *));
+ ARENA_ABI_FN(arena_route_record_finish, void (*)(ArenaRouteRecorder *, ArenaRouteRecordStats *));
+ ARENA_ABI_FN(arena_capture_bind_recorders, uint32_t (*)(ArenaRouteRecorder *, TransitionRecorder *, OutcomeRecorder *, TransitionLinkRecorder *));
+ ARENA_ABI_FN(arena_capture_outcome_push, int (*)(OutcomeRecorder *, TransitionLinkRecorder *, const OutcomeEvent *));
++ARENA_ABI_FN(arena_c01_steering_decide, uint32_t (*)(const ArenaSteeringInput *, ArenaSteeringDecision *));
+ #undef ARENA_ABI_FN
+ 
+ #undef ARENA_ABI_FIELD
+ #undef ARENA_ABI_WIDTH
+ #undef ARENA_U64_WIDTH
++ARENA_ABI_SIZE(ArenaSteeringInput, 80);
++ARENA_ABI_SIZE(ArenaSteeringDecision, 16);
+ #undef ARENA_ABI_SIZE
+ #endif
+diff --git a/integration/include/arena_engine_bridge.h b/integration/include/arena_engine_bridge.h
+index 0a7d7a8..55487de 100644
+--- a/integration/include/arena_engine_bridge.h
++++ b/integration/include/arena_engine_bridge.h
+@@ -304,6 +304,49 @@ int arena_transition_link_offline_linkage(
+     const OutcomeEvent *outcome_events,
+     uint32_t count);
+ 
++/* C01 preflight steering: pure decision toward the arena centre at the 10 Hz
++ * cadence. The native call site applies the returned turn through
++ * gCycleMovement::Turn; this call keeps no state and never blocks gameplay.
++ * Layout: 80 bytes, natural alignment 8, matching Rust's repr(C)
++ * ArenaSteeringInput. */
++typedef struct ArenaSteeringInput {
++    double position[2];
++    double direction[2];
++    double centre[2];
++    double speed;
++    int8_t previous_turn;
++    double simulation_time;
++    double last_decision_time;
++} ArenaSteeringInput;
++
++/* Steering decision reason codes (Rust `Reason::code`):
++ * 1 unavailable, 2 cadence, 3 centred, 4 deadband, 5 hysteresis hold,
++ * 6 turn left, 7 turn right, 8 reverse left, 9 reverse right. */
++#define ARENA_STEERING_REASON_UNAVAILABLE 1
++#define ARENA_STEERING_REASON_CADENCE 2
++#define ARENA_STEERING_REASON_CENTRED 3
++#define ARENA_STEERING_REASON_DEADBAND 4
++#define ARENA_STEERING_REASON_HYSTERESIS_HOLD 5
++#define ARENA_STEERING_REASON_TURN_LEFT 6
++#define ARENA_STEERING_REASON_TURN_RIGHT 7
++#define ARENA_STEERING_REASON_REVERSE_LEFT 8
++#define ARENA_STEERING_REASON_REVERSE_RIGHT 9
++
++/* Layout: 16 bytes, natural alignment 8, matching Rust's repr(C)
++ * ArenaSteeringDecision. */
++typedef struct ArenaSteeringDecision {
++    int8_t turn;
++    uint32_t reason;
++    double next_decision_time;
++} ArenaSteeringDecision;
++
++/* Decides the next turn toward input->centre. Returns 0 and writes *decision
++ * on success; returns nonzero and writes nothing when either pointer is null
++ * or misaligned. */
++uint32_t arena_c01_steering_decide(
++    const ArenaSteeringInput *input,
++    ArenaSteeringDecision *decision);
++
+ #ifdef __cplusplus
  }
- }  // namespace
+ #endif
+diff --git a/integration/include/arena_observation.h b/integration/include/arena_observation.h
+index b77c276..0a6c5f6 100644
+--- a/integration/include/arena_observation.h
++++ b/integration/include/arena_observation.h
+@@ -198,6 +198,18 @@ void arena_preflight_set_map_identity(
+     const char* requested_map, const char* effective_map, uint32_t used_fallback
+ );
+ 
++/* C01 steering status for diagnostics and evidence. The measurement window
++ * opens on the first valid observation with exactly one local marker
++ * (marker_one) of the current round; arena_c01_measurement_window_tick is that
++ * observation's tick. Steering issues native turns only while the window is
++ * open and RETROCYCLES_ARENA_STEERING enables it. arena_c01_steering_mode_value
++ * returns 0 disabled, 1 enabled, 2 negative-control. */
++uint32_t arena_c01_steering_mode_value(void);
++uint32_t arena_c01_measurement_window_open(void);
++uint64_t arena_c01_measurement_window_tick(void);
++uint64_t arena_c01_decisions_taken(void);
++uint64_t arena_c01_turns_issued(void);
++
+ #ifdef __cplusplus
+ }
+ extern TransitionRecorder *g_transition_recorder;
 diff --git a/integration/include/c01_learned_seat.h b/integration/include/c01_learned_seat.h
 new file mode 100644
-index 0000000..10736c1
+index 0000000..47aac61
 --- /dev/null
 +++ b/integration/include/c01_learned_seat.h
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,342 @@
 +#ifndef RETROCYCLES_C01_LEARNED_SEAT_H
 +#define RETROCYCLES_C01_LEARNED_SEAT_H
 +
@@ -845,6 +1118,22 @@ index 0000000..10736c1
 +                                  ArenaLearnedSeatStats *out);
 +uint32_t arena_learned_seat_set_mode(ArenaLearnedSeat *seat, uint32_t mode);
 +void arena_learned_seat_close(ArenaLearnedSeat *seat);
++
++// Capture-seam telemetry, defined by the client's capture translation unit
++// (integration/bridge/src/observation.cpp) on top of the seat above. Turn
++// counters restart at every capture round; the seat survives the round.
++void arena_capture_c01_learned_reset(void);
++uint32_t arena_capture_c01_learned_open_status(void);
++uint32_t arena_capture_c01_learned_mode(void);
++uint64_t arena_capture_c01_learned_turns(void);
++uint64_t arena_capture_c01_planner_turns(void);
++int arena_capture_c01_learned_active(void);
++uint64_t arena_capture_c01_learned_decisions(void);
++uint64_t arena_capture_c01_learned_failures(void);
++uint32_t arena_capture_c01_learned_last_fallback(void);
++uint32_t arena_capture_c01_learned_last_status(void);
++int arena_capture_c01_learned_faulted(void);
++int arena_capture_c01_learned_set_mode(uint32_t mode);
 +
 +#ifdef __cplusplus
 +}  // extern "C"
@@ -1072,3 +1361,66 @@ index 0000000..10736c1
 +#endif
 +
 +#endif  // RETROCYCLES_C01_LEARNED_SEAT_H
+diff --git a/integration/include/c01_measurement_window.hpp b/integration/include/c01_measurement_window.hpp
+new file mode 100644
+index 0000000..44f3509
+--- /dev/null
++++ b/integration/include/c01_measurement_window.hpp
+@@ -0,0 +1,57 @@
++#ifndef RETROCYCLES_C01_MEASUREMENT_WINDOW_HPP
++#define RETROCYCLES_C01_MEASUREMENT_WINDOW_HPP
++
++#include <cstdint>
++#include <cstring>
++
++namespace arena_c01 {
++
++// Measurement window for C01 steering. It opens exactly once, on the first
++// valid observation whose preflight detail reports a single local marker
++// (marker_one). Invalid, marker_zero and marker_multiple samples never open it,
++// so no steering action can be attributed to a window that was never verified.
++struct MeasurementWindow {
++    bool open;
++    uint64_t generation;
++    uint64_t tick;
++
++    MeasurementWindow() : open(false), generation(0), tick(0) {}
++
++    bool observe(uint32_t local_marker_count, uint64_t sample_generation,
++                 uint64_t sample_tick) {
++        if (open || local_marker_count != 1) return false;
++        open = true;
++        generation = sample_generation;
++        tick = sample_tick;
++        return true;
++    }
++};
++
++// RETROCYCLES_ARENA_STEERING=1|on|enabled|positive enables C01 steering;
++// "negative-control" keeps the measurement-window requirement but never issues
++// a turn (it reproduces the original no-steering failure while still proving
++// the window opens); any other value leaves steering off.
++enum SteeringMode {
++    kSteeringDisabled = 0,
++    kSteeringEnabled = 1,
++    kSteeringNegativeControl = 2,
++};
++
++inline SteeringMode steering_mode_from_env(const char* value) {
++    if (!value) return kSteeringDisabled;
++    if (!std::strcmp(value, "1") || !std::strcmp(value, "on") ||
++        !std::strcmp(value, "enabled") || !std::strcmp(value, "positive"))
++        return kSteeringEnabled;
++    if (!std::strcmp(value, "negative-control")) return kSteeringNegativeControl;
++    return kSteeringDisabled;
++}
++
++// A turn is issued only when steering is enabled and the window is open. The
++// negative control still requires the open window but never acts.
++inline bool steering_act_allowed(SteeringMode mode, const MeasurementWindow& window) {
++    return mode == kSteeringEnabled && window.open;
++}
++
++}  // namespace arena_c01
++
++#endif

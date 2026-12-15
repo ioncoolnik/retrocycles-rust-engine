@@ -35,7 +35,9 @@ clean-room build from an empty build/ directory (rm -rf build/headless):
   compile_failures=0  link_exit=0  build_exit=0
   binary: build/headless/bin/armagetronad-dedicated  2,328,952 bytes
   sha256 609e0d32cbd9b56e124d6b690df9b8f311f711d304663c7878943e41de067014
-  (identical to the previous build: the binary is reproducible)
+  (byte-identical to the preceding build from the same build root and the same
+   configuration: a same-root rebuild is reproducible; a build from a different
+   root is not byte-identical — see below)
 
 headless run (30 s, no display, no X, no SDL):
   run_exit=124 (killed by timeout: the server idles)
@@ -111,3 +113,18 @@ Required work, in order:
 Until 1–3 exist, the Rust bridge simulator is not a native-equivalent
 simulator, and no dataset recorded through it can be accepted as training
 evidence.
+
+Status update (2026-12-13 17:20 UTC): the flow is now the nine-patch flow. The eight root patches
+apply to a fresh extraction of the original source archive via `patch -p1 --fuzz=0` (8/8 rc=0) and
+`git apply` (8/8 check+apply rc=0) with identical resulting trees and all 36 declared files equal
+across both, and the ninth patch (`patches/c01-native-integration-reconstructed.patch`) is verified
+by reverse check against the archive's `upstream/armagetronad` (rc=0, and rc=1 on a pristine
+`c8489cf5` control). The nine build-critical hashes match. The unattended Windows validation script
+(`integration/c01-windows-validation.ps1`) automates the handoff, including the native build
+provenance record and the reverse check. States: Linux-side verification PASS; the native Windows
+compile/link, packaging and live capture NOT TESTED in this workspace (no Windows host). The
+simulator gaps listed above are unchanged, so the headless route remains unsuitable as training
+evidence.
+
+See `docs/c01-windows-validation-handoff.md` sections 1, 8 and 9 for the patch rows, the script's
+verification table and the nine-patch record.

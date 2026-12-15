@@ -304,6 +304,49 @@ int arena_transition_link_offline_linkage(
     const OutcomeEvent *outcome_events,
     uint32_t count);
 
+/* C01 preflight steering: pure decision toward the arena centre at the 10 Hz
+ * cadence. The native call site applies the returned turn through
+ * gCycleMovement::Turn; this call keeps no state and never blocks gameplay.
+ * Layout: 80 bytes, natural alignment 8, matching Rust's repr(C)
+ * ArenaSteeringInput. */
+typedef struct ArenaSteeringInput {
+    double position[2];
+    double direction[2];
+    double centre[2];
+    double speed;
+    int8_t previous_turn;
+    double simulation_time;
+    double last_decision_time;
+} ArenaSteeringInput;
+
+/* Steering decision reason codes (Rust `Reason::code`):
+ * 1 unavailable, 2 cadence, 3 centred, 4 deadband, 5 hysteresis hold,
+ * 6 turn left, 7 turn right, 8 reverse left, 9 reverse right. */
+#define ARENA_STEERING_REASON_UNAVAILABLE 1
+#define ARENA_STEERING_REASON_CADENCE 2
+#define ARENA_STEERING_REASON_CENTRED 3
+#define ARENA_STEERING_REASON_DEADBAND 4
+#define ARENA_STEERING_REASON_HYSTERESIS_HOLD 5
+#define ARENA_STEERING_REASON_TURN_LEFT 6
+#define ARENA_STEERING_REASON_TURN_RIGHT 7
+#define ARENA_STEERING_REASON_REVERSE_LEFT 8
+#define ARENA_STEERING_REASON_REVERSE_RIGHT 9
+
+/* Layout: 16 bytes, natural alignment 8, matching Rust's repr(C)
+ * ArenaSteeringDecision. */
+typedef struct ArenaSteeringDecision {
+    int8_t turn;
+    uint32_t reason;
+    double next_decision_time;
+} ArenaSteeringDecision;
+
+/* Decides the next turn toward input->centre. Returns 0 and writes *decision
+ * on success; returns nonzero and writes nothing when either pointer is null
+ * or misaligned. */
+uint32_t arena_c01_steering_decide(
+    const ArenaSteeringInput *input,
+    ArenaSteeringDecision *decision);
+
 #ifdef __cplusplus
 }
 #endif

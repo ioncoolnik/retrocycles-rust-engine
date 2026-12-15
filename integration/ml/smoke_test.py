@@ -16,17 +16,15 @@ import hashlib
 import json
 import platform
 import subprocess
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
 
-import arena_env  # noqa: E402
-from fixtures import FIXTURE_SOURCE, FixtureBackend  # noqa: E402
+import arena_env
+from fixtures import FIXTURE_SOURCE, FixtureBackend
 
 
 def _package_versions() -> dict[str, str]:

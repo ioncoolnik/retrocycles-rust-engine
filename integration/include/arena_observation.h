@@ -198,6 +198,18 @@ void arena_preflight_set_map_identity(
     const char* requested_map, const char* effective_map, uint32_t used_fallback
 );
 
+/* C01 steering status for diagnostics and evidence. The measurement window
+ * opens on the first valid observation with exactly one local marker
+ * (marker_one) of the current round; arena_c01_measurement_window_tick is that
+ * observation's tick. Steering issues native turns only while the window is
+ * open and RETROCYCLES_ARENA_STEERING enables it. arena_c01_steering_mode_value
+ * returns 0 disabled, 1 enabled, 2 negative-control. */
+uint32_t arena_c01_steering_mode_value(void);
+uint32_t arena_c01_measurement_window_open(void);
+uint64_t arena_c01_measurement_window_tick(void);
+uint64_t arena_c01_decisions_taken(void);
+uint64_t arena_c01_turns_issued(void);
+
 #ifdef __cplusplus
 }
 extern TransitionRecorder *g_transition_recorder;

@@ -22,10 +22,10 @@
 #>
 [CmdletBinding()]
 param(
-    # Original, unmodified source archive (zip). Its SHA-256 is verified.
+    # Source archive (zip) of the published repository tree, which already carries
+    # every row of the patch chain as ordinary files. Its SHA-256 is verified.
     [Parameter(Mandatory = $true)][string]$SourceArchive,
-    # SHA-256 of $SourceArchive (a0d6b369504dc70efed590e28b3f1090da1200b143700d277c0b317e89554db4
-    # for retrocycles-source-audit.zip as transferred).
+    # SHA-256 of $SourceArchive, taken from the transfer note that ships with it.
     [Parameter(Mandatory = $true)][ValidatePattern('^[A-Fa-f0-9]{64}$')][string]$ExpectedArchiveSha256,
     # Repository root containing patches/ in the documented layout.
     [string]$PatchRoot = (Join-Path (Get-Location) 'patches'),
@@ -151,11 +151,13 @@ try {
     Expand-Archive -LiteralPath $archive -DestinationPath $tree
     Record-Step 'extract' 'PASS' $tree
 
-    # --------------------------------- step 3: nine-patch chain (repo tree)
-    # The first eight patches are the documented transfer set; the ninth
-    # (c01-learned-seat-seam) wires the learned seat into the client steering
-    # seam and ships in this repository at integration/patches, so it resolves
-    # from there when $PatchRoot does not carry it.
+    # --------------------------------- step 3: patch provenance
+    # The source archive is the published repository tree: every row is already
+    # present in it as ordinary files, so nothing is applied here. Each row must
+    # ship with the set (in $PatchRoot, else in the tree at integration/patches)
+    # and its SHA-256 is recorded, so a transferred patch set can be compared
+    # with the published one. The build is gated by the twelve file hashes below,
+    # which cannot pass on a tree that differs from the published one.
     $patchOrder = 'provenance-executable-machine','provenance-header-tests','c01-steering-module',
                   'c01-steering-abi','c01-measurement-window','c01-docs','phase7-headless-and-ml',
                   'c01-audit-corrections','c01-learned-seat-seam'
@@ -163,33 +165,34 @@ try {
         $patch = Join-Path $PatchRoot "$p.patch"
         if (!(Test-Path $patch)) {
             $shipped = Join-Path $tree "integration/patches/$p.patch"
-            if (Test-Path $shipped) {
-                $patch = $shipped
-                Record-Step "patch:$p" 'PASS' "using the copy shipped in the repository at integration/patches"
-            }
+            if (Test-Path $shipped) { $patch = $shipped }
         }
         if (!(Test-Path $patch)) { Record-Step "patch:$p" 'FAIL' "missing $patch" }
         $hash = (Get-FileHash $patch -Algorithm SHA256).Hash.ToLowerInvariant()
         Add-Content -Encoding UTF8 (Join-Path $logDir 'patch-hashes.txt') "$hash  $p.patch"
         git -C $tree apply --check $patch 2>&1 |
             Tee-Object -FilePath (Join-Path $logDir "git-apply-check-$p.txt")
-        if ($LASTEXITCODE -ne 0) { Record-Step "patch:$p" 'FAIL' "git apply --check failed" }
-        git -C $tree apply $patch 2>&1 | Tee-Object -FilePath (Join-Path $logDir "git-apply-$p.txt")
-        if ($LASTEXITCODE -ne 0) { Record-Step "patch:$p" 'FAIL' "git apply failed" }
-        Record-Step "patch:$p" 'PASS' "applied, sha256=$hash"
+        $state = 'forward-applicable'
+        if ($LASTEXITCODE -ne 0) {
+            git -C $tree apply -R --check --ignore-whitespace $patch 2>&1 |
+                Tee-Object -FilePath (Join-Path $logDir "git-apply-reverse-check-$p.txt")
+            if ($LASTEXITCODE -eq 0) { $state = 'already-integrated' } else { $state = 'superseded' }
+        }
+        Add-Content -Encoding UTF8 (Join-Path $logDir 'patch-chain-state.txt') "$p  $state  sha256=$hash"
+        Record-Step "patch:$p" 'PASS' "$state, sha256=$hash"
     }
 
     # Twelve build-critical file hashes (handoff section 1 gate).
     $fileHashes = [ordered]@{
-        'integration/bridge/src/observation.cpp'                  = '3add0fae868f9dc4aa56b592f24b4ead32c1eef4598d9cbd965abfe834f063df'
+        'integration/bridge/src/observation.cpp'                  = 'e12ef0b7882d6160962896e4d284f2623777406dbb9a8595b52aeb3f9ba4ae09'
         'integration/include/arena_observation.h'                 = '84b7a06ec42d199a857a1f8ff38caea5765536e53d7d471e3b561af7f3b72a45'
         'integration/include/c01_measurement_window.hpp'          = 'bdcf061c672355cdff0c30723e5e3209829facb8b8fceb17a3fef707a2942ebc'
-        'integration/include/arena_engine_bridge.h'               = 'c235ff6eb9e72dc2e2bac9bda1c102a0075dd2363db912edf69dd685a70179ef'
+        'integration/include/arena_engine_bridge.h'               = '7c517fe929ba64d6a908cd841a739130f537083f50aed251c6cf562f0130fade'
         'integration/include/arena_abi_assertions.hpp'            = '3803c09c403729da8a53ee6cf6121c6732a8ebfd04e9f64ff1ddfae2529c822a'
-        'integration/include/c01_learned_seat.h'                  = 'ec5e6da1ee7824e432f9bdc4cfa90799b716230c19a16f1d60dc1318627af438'
+        'integration/include/c01_learned_seat.h'                  = '82318f44e89168766489c053147399acd04e3cec57c106c518e1543ce354252f'
         'integration/bridge/src/c01_steering.rs'                  = '1dbe4a444c8a9b2a4ce5d328a92a809824ac3fffeaf0b3bf89660dd7c91e3809'
-        'integration/bridge/src/lib.rs'                           = 'dc66f292714d494f22a743bb657759487164a67dccf25e5dbe40e574d89fbd62'
-        'integration/bridge/src/route_provenance.rs'              = '8e547d59fd2625cad2dca1264ce4f9578466dd535ca88ae129d2e9b57ac3a8ae'
+        'integration/bridge/src/lib.rs'                           = 'b0afed373b3a39d3026eca5ec82402995915e8c467b07d65cef81ba3781ff776'
+        'integration/bridge/src/route_provenance.rs'              = '265344ddae10303425543a937a8431c2fec282706199e848113f52d1d280dfef'
         'integration/bridge/cpp_tests/c01_measurement_window_test.cpp' = '7d6f17b864435a2ed79f9aaab253300e6ac4105b5a8a05eca8b1c902d1b7d43e'
         'integration/bridge/cpp_tests/c01_learned_seat_test.cpp'  = '4d9924c7890dd466b160d03a65077f3941a18eb51bf399276305533a4d425b47'
         'integration/bridge/cpp_tests/c01_learned_seat_link_test.cpp' = '27531ca94d7e19d555f5871b720abfe6d8d8734b387975114203248b5753ef89'

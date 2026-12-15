@@ -231,10 +231,13 @@ ARENA_ABI_FN(arena_route_record_destroy, void (*)(ArenaRouteRecorder *));
 ARENA_ABI_FN(arena_route_record_finish, void (*)(ArenaRouteRecorder *, ArenaRouteRecordStats *));
 ARENA_ABI_FN(arena_capture_bind_recorders, uint32_t (*)(ArenaRouteRecorder *, TransitionRecorder *, OutcomeRecorder *, TransitionLinkRecorder *));
 ARENA_ABI_FN(arena_capture_outcome_push, int (*)(OutcomeRecorder *, TransitionLinkRecorder *, const OutcomeEvent *));
+ARENA_ABI_FN(arena_c01_steering_decide, uint32_t (*)(const ArenaSteeringInput *, ArenaSteeringDecision *));
 #undef ARENA_ABI_FN
 
 #undef ARENA_ABI_FIELD
 #undef ARENA_ABI_WIDTH
 #undef ARENA_U64_WIDTH
+ARENA_ABI_SIZE(ArenaSteeringInput, 80);
+ARENA_ABI_SIZE(ArenaSteeringDecision, 16);
 #undef ARENA_ABI_SIZE
 #endif

@@ -25,7 +25,7 @@ Enable Internet in the notebook settings (Settings → Internet → On), then:
 import subprocess
 subprocess.run([
     "git", "clone",
-    "--branch", "handoff/claude-5.5-20261214",
+    "--branch", "publication/rust-engine-20261221",
     "https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine",
     "repo",
 ], check=True)

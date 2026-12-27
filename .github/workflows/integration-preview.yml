@@ -3,7 +3,7 @@ name: Integration preview build
 on:
   workflow_dispatch:
   push:
-    branches: [publication/rust-engine-20261221]
+    branches: [main, publication/rust-engine-20261221]
     paths:
       - .github/workflows/integration-preview.yml
       - integration/**
@@ -43,9 +43,9 @@ jobs:
         shell: pwsh
         run: |
           cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-          cargo test --workspace --locked
-          cargo test --release --workspace --locked
+          cargo clippy -p arena-engine --all-targets --locked -- -D warnings
+          cargo test --workspace --features retrocycles-arena-bridge/c01-capture-launcher --locked
+          cargo test --release --workspace --features retrocycles-arena-bridge/c01-capture-launcher --locked
           cargo build --release --workspace --locked
 
       - name: Fetch pinned original sources

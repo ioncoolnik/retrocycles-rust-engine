@@ -1,6 +1,6 @@
-# Phase 7 RL readiness: current evidence (2026-12-12)
+# Phase 7 RL readiness evidence — historical snapshot (2026-12-12)
 
-**Status: RL NOT READY — BLOCKED.** No training or model deployment was run. This is an implementation and evidence report, not an independent acceptance audit.
+**Historical status as of 2026-12-12: RL NOT READY — BLOCKED.** No training or model deployment was run as part of the work recorded in this report. Later commits added PPO training code and experiment artifacts under `integration/ml/`; those later runs are not covered by this dated report. This is an implementation and evidence snapshot, not an independent acceptance audit.
 
 ## Repository and changes
 

@@ -3,7 +3,7 @@ name: Integration preview build
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, publication/rust-engine-20261221]
     paths:
       - .github/workflows/integration-preview.yml
       - integration/**

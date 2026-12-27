@@ -1,6 +1,6 @@
 # Retrocycles Rust Engine
 
-[![CI](https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine/actions/workflows/ci.yml)
+[![CI](https://github.com/ioncoolnik/retrocycles-rust-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/ioncoolnik/retrocycles-rust-engine/actions/workflows/ci.yml)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg)](LICENSE.txt)
 
 Retrocycles Rust Engine (`arena-engine`) is an experimental Rust library for
@@ -98,7 +98,7 @@ Install the current stable Rust toolchain with [rustup](https://rustup.rs/),
 then run:
 
 ```sh
-git clone https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine.git
+git clone https://github.com/ioncoolnik/retrocycles-rust-engine.git
 cd retrocycles-rust-engine
 cargo build --workspace --locked
 cargo run --locked --example headless

@@ -32,6 +32,10 @@ is complete.
 - [RL training procedure](phase7-rl-training-procedure.md) — historical procedure and preconditions.
 - [RL readiness journal](rl-readiness-execution-journal.md) — chronological evidence and investigation notes.
 
+## Implementation reports and audits
+
+- [Phase 7 Stage 3 Step 2 implementation report](reports/implementation/phase-7-stage-3-step-2-implementation-report.md) — historical executed-action capture implementation and its original verification record.
+
 ## Benchmarks and research records
 
 - [Performance benchmark](performance-benchmark.md) — controlled engine comparison and interpretation limits.

@@ -17,6 +17,6 @@ It contains:
 * Historical source archives corresponding to the redistributed runtime DLLs.
 
 Repository:
-https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine
+https://github.com/ioncoolnik/retrocycles-rust-engine
 
 The source asset and binary asset must be offered from the same GitHub Release.

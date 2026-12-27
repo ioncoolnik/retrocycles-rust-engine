@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Development and contribution guide
-    url: https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine/blob/main/CONTRIBUTING.md
+    url: https://github.com/ioncoolnik/retrocycles-rust-engine/blob/publication/rust-engine-20261221/CONTRIBUTING.md
     about: Read the project requirements before opening an issue.

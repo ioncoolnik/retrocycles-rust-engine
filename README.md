@@ -1,6 +1,6 @@
 # Retrocycles Rust Engine
 
-[![CI](https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine/actions/workflows/ci.yml)
+[![CI](https://github.com/ioncoolnik/retrocycles-rust-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/ioncoolnik/retrocycles-rust-engine/actions/workflows/ci.yml)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg)](LICENSE.txt)
 
 Retrocycles Rust Engine (`arena-engine`) is an experimental Rust library for
@@ -53,6 +53,23 @@ implementation, regression tests, and controlled benchmarks. Read the full
 - Tick-input replay and a bounded two-peer TCP input protocol.
 - Win32 windows, immediate-mode OpenGL drawing, texture loading, and WAV audio.
 
+## Engineering accomplishments
+
+The repository combines a deterministic Rust engine with a separate native
+integration and machine-learning research stack:
+
+- Geometry, swept collision, dynamic-grid updates, half-edge navigation,
+  fixed-timestep simulation, replay and bounded input networking are implemented
+  in the Rust engine.
+- The integration bridge exposes checked native-compatible interfaces and
+  contains observation, recording, provenance, reconciliation and dataset
+  validation code. See [project status](docs/PROJECT-STATUS.md) for the exact
+  evidence boundaries.
+- The ML integration provides a Gymnasium environment, PPO training and export
+  utilities, deterministic planner baselines, learned-seat experiments and
+  opponent-policy components. These are research infrastructure; individual
+  runs and checkpoints must be evaluated using their accompanying metadata.
+
 ## Experimental or incomplete
 
 - Mesh construction and movement do not yet reproduce every upstream edge case.
@@ -62,7 +79,8 @@ implementation, regression tests, and controlled benchmarks. Read the full
   complete Retrocycles native compatibility layer are not implemented here.
 - The Windows renderer is a compatibility backend, not a modern batched renderer.
 
-See [architecture](docs/architecture.md), [compatibility status](docs/compatibility.md),
+See the [documentation index](docs/index.md) for the full guide, including
+[architecture](docs/architecture.md), [compatibility status](docs/compatibility.md),
 the [integration-gap report](docs/integration-gap-report.md), and the
 [roadmap](ROADMAP.md) for subsystem-level detail.
 
@@ -98,7 +116,7 @@ Install the current stable Rust toolchain with [rustup](https://rustup.rs/),
 then run:
 
 ```sh
-git clone https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine.git
+git clone https://github.com/ioncoolnik/retrocycles-rust-engine.git
 cd retrocycles-rust-engine
 cargo build --workspace --locked
 cargo run --locked --example headless
@@ -125,9 +143,9 @@ bridge. It is not a complete Rust engine replacement. See the
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo test --release --workspace --locked
+cargo clippy -p arena-engine --all-targets --locked -- -D warnings
+cargo test --workspace --features retrocycles-arena-bridge/c01-capture-launcher --locked
+cargo test --release --workspace --features retrocycles-arena-bridge/c01-capture-launcher --locked
 cargo build --release --workspace --locked
 cargo doc --workspace --no-deps --locked
 ```
@@ -162,6 +180,15 @@ not this library, and has been removed there. This crate exposes explicit WGL
 swap-interval control through `RETROCYCLES_VSYNC`; simulation still advances
 only when the caller consumes fixed ticks. Full methodology and per-run
 summaries are in [the benchmark report](docs/performance-benchmark.md).
+
+## Machine-learning research
+
+The repository also contains the experimental PPO training and evaluation
+pipeline, opponent policies, planner and hybrid policy implementations, and
+recorded experiment artifacts. Start with the [ML research guide](integration/ml/README.md)
+for the environment contract, run layout, evaluation protocol, and limitations.
+Saved experiments are research evidence, not a claim of completed live-server
+or full-game deployment.
 
 ## Known limitations and roadmap
 

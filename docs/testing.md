@@ -18,15 +18,15 @@ Run both optimization profiles because floating-point and unsafe platform code
 can behave differently after optimization:
 
 ```sh
-cargo test --workspace --locked
-cargo test --release --workspace --locked
+cargo test --workspace --features retrocycles-arena-bridge/c01-capture-launcher --locked
+cargo test --release --workspace --features retrocycles-arena-bridge/c01-capture-launcher --locked
 ```
 
 Strict static checks and build verification:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy -p arena-engine --all-targets --locked -- -D warnings
 cargo build --release --workspace --locked
 cargo doc --workspace --no-deps --locked
 ```

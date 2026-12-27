@@ -1,7 +1,8 @@
-# Phase 7 / Stage 9 - RL experiment specification
+# Phase 7 / Stage 9 — RL experiment specification (2026-12-13 snapshot)
 
-Status: **design only. Nothing here has been executed, and it must not be
-executed under the current authority.** `Master-Execution-Prompt.txt`
+**Historical snapshot note:** This specification records the gated dataset-based experiment plan as of 2026-12-13. Later repository state includes `integration/ml/train_ppo.py` and PPO experiment artifacts. Those later experiments must not be conflated with this specific accepted-recording/parity-gated pipeline. The original scope and gates below are preserved as written for historical traceability.
+
+Status at the time of this document: **design only. Nothing in this specification had been executed, and this gated procedure was not authorized.** `Master-Execution-Prompt.txt`
 (SHA-256 `502806608e810a2abb8e1e42b54490362ab8b351f479d64a010f1c3e8bc3f539`)
 forbids starting RL or creating a trained model, and requires stopping
 immediately before training begins. Every number below is either a measured

@@ -62,7 +62,8 @@ implementation, regression tests, and controlled benchmarks. Read the full
   complete Retrocycles native compatibility layer are not implemented here.
 - The Windows renderer is a compatibility backend, not a modern batched renderer.
 
-See [architecture](docs/architecture.md), [compatibility status](docs/compatibility.md),
+See the [documentation index](docs/index.md) for the full guide, including
+[architecture](docs/architecture.md), [compatibility status](docs/compatibility.md),
 the [integration-gap report](docs/integration-gap-report.md), and the
 [roadmap](ROADMAP.md) for subsystem-level detail.
 
@@ -162,6 +163,15 @@ not this library, and has been removed there. This crate exposes explicit WGL
 swap-interval control through `RETROCYCLES_VSYNC`; simulation still advances
 only when the caller consumes fixed ticks. Full methodology and per-run
 summaries are in [the benchmark report](docs/performance-benchmark.md).
+
+## Machine-learning research
+
+The repository also contains the experimental PPO training and evaluation
+pipeline, opponent policies, planner and hybrid policy implementations, and
+recorded experiment artifacts. Start with the [ML research guide](integration/ml/README.md)
+for the environment contract, run layout, evaluation protocol, and limitations.
+Saved experiments are research evidence, not a claim of completed live-server
+or full-game deployment.
 
 ## Known limitations and roadmap
 

@@ -1,6 +1,8 @@
-# Phase 7 - exact RL training procedure (documented, **not executed**)
+# Phase 7 — exact RL training procedure (historical snapshot, 2026-12-13)
 
-This is the procedure to follow *after* authorisation. Following it now would
+**Historical snapshot note:** This procedure records the gated accepted-dataset workflow as of 2026-12-13. Later commits added `integration/ml/train_ppo.py` and saved PPO experiments. Those experiments do not by themselves satisfy the capture, dataset acceptance, or simulator-parity gates described here. Preserve this document as the original gated procedure; use `integration/ml/README.md` for the later ML implementation overview.
+
+This is the procedure that was proposed to follow *after* authorisation. Following it now would
 violate `Master-Execution-Prompt.txt` (SHA-256
 `502806608e810a2abb8e1e42b54490362ab8b351f479d64a010f1c3e8bc3f539`), which
 requires: do not start RL, do not create a trained model, stop immediately before

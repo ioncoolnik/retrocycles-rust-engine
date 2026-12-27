@@ -1,6 +1,6 @@
 # Roadmap
 
-This roadmap describes intended work, not promised functionality.
+This roadmap describes intended work, not promised functionality. For the current implementation state, see the repository README and compatibility guide.
 
 ## Compatibility foundation
 

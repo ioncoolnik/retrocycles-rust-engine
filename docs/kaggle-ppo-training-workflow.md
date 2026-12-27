@@ -26,7 +26,7 @@ import subprocess
 subprocess.run([
     "git", "clone",
     "--branch", "publication/rust-engine-20261221",
-    "https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine",
+    "https://github.com/ioncoolnik/retrocycles-rust-engine",
     "repo",
 ], check=True)
 ```

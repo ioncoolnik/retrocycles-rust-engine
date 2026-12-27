@@ -11,7 +11,7 @@ Arena Engine
 ------------
 Arena Engine and the Retrocycles C ABI bridge are distributed under
 GPL-2.0-or-later. Source is available from:
-https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine
+https://github.com/ioncoolnik/retrocycles-rust-engine
 
 Native runtime libraries
 ------------------------

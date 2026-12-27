@@ -9,7 +9,7 @@
 Clone the repository and use the committed lockfile:
 
 ```sh
-git clone https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine.git
+git clone https://github.com/ioncoolnik/retrocycles-rust-engine.git
 cd retrocycles-rust-engine
 cargo fetch --locked
 cargo test --workspace --locked

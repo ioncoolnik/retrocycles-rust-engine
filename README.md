@@ -1,6 +1,6 @@
 # Retrocycles Rust Engine
 
-[![CI](https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine/actions/workflows/ci.yml)
+[![CI](https://github.com/ioncoolnik/retrocycles-rust-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/ioncoolnik/retrocycles-rust-engine/actions/workflows/ci.yml)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg)](LICENSE.txt)
 
 Retrocycles Rust Engine (`arena-engine`) is an experimental Rust library for
@@ -53,6 +53,23 @@ implementation, regression tests, and controlled benchmarks. Read the full
 - Tick-input replay and a bounded two-peer TCP input protocol.
 - Win32 windows, immediate-mode OpenGL drawing, texture loading, and WAV audio.
 
+## Engineering accomplishments
+
+The repository combines a deterministic Rust engine with a separate native
+integration and machine-learning research stack:
+
+- Geometry, swept collision, dynamic-grid updates, half-edge navigation,
+  fixed-timestep simulation, replay and bounded input networking are implemented
+  in the Rust engine.
+- The integration bridge exposes checked native-compatible interfaces and
+  contains observation, recording, provenance, reconciliation and dataset
+  validation code. See [project status](docs/PROJECT-STATUS.md) for the exact
+  evidence boundaries.
+- The ML integration provides a Gymnasium environment, PPO training and export
+  utilities, deterministic planner baselines, learned-seat experiments and
+  opponent-policy components. These are research infrastructure; individual
+  runs and checkpoints must be evaluated using their accompanying metadata.
+
 ## Experimental or incomplete
 
 - Mesh construction and movement do not yet reproduce every upstream edge case.
@@ -98,7 +115,7 @@ Install the current stable Rust toolchain with [rustup](https://rustup.rs/),
 then run:
 
 ```sh
-git clone https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine.git
+git clone https://github.com/ioncoolnik/retrocycles-rust-engine.git
 cd retrocycles-rust-engine
 cargo build --workspace --locked
 cargo run --locked --example headless

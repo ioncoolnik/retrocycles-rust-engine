@@ -22,7 +22,7 @@ Source and build information
 ----------------------------
 
 Arena Engine repository:
-https://github.com/BadrigariNikhilReddy/retrocycles-rust-engine
+https://github.com/ioncoolnik/retrocycles-rust-engine
 
 Arena Engine integration commit:
 eca770ec50e2299c64b2528f70f7bf2c8909dd4d

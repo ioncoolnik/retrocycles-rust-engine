@@ -126,9 +126,9 @@ bridge. It is not a complete Rust engine replacement. See the
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-cargo test --release --workspace --locked
+cargo clippy -p arena-engine --all-targets --locked -- -D warnings
+cargo test --workspace --features retrocycles-arena-bridge/c01-capture-launcher --locked
+cargo test --release --workspace --features retrocycles-arena-bridge/c01-capture-launcher --locked
 cargo build --release --workspace --locked
 cargo doc --workspace --no-deps --locked
 ```
